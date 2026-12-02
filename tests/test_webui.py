@@ -71,6 +71,18 @@ def test_delete_account(client):
     assert client.get("/api/state").json()["accounts"] == []
 
 
+def test_partial_update_keeps_credentials(client):
+    response = client.post(
+        "/api/accounts",
+        json={"mobile": MOBILE, "label": "只改备注", "token": "", "cookie": ""},
+        headers={"X-IMAOTAI-UI": "1"},
+    )
+    assert response.status_code == 200
+    account = client.get("/api/state").json()["accounts"][0]
+    assert account["label"] == "只改备注"
+    assert account["has_cookie"] is True
+
+
 def test_settings_roundtrip(client):
     response = client.post(
         "/api/settings",

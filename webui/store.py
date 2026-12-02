@@ -70,7 +70,13 @@ def upsert_account(account: dict[str, Any]) -> None:
     replaced = False
     for index, item in enumerate(accounts):
         if str(item.get("mobile") or "").strip() == mobile:
-            accounts[index] = {**item, **account}
+            merged = dict(item)
+            for key, value in account.items():
+                # 空值不覆盖已有凭证，避免“编辑资料”时把 token/cookie 清空
+                if (value is None or value == "") and merged.get(key):
+                    continue
+                merged[key] = value
+            accounts[index] = merged
             replaced = True
             break
     if not replaced:
