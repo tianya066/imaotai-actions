@@ -52,6 +52,12 @@ python -m imaotai.login --mobile 13800000000
 # 输入短信验证码后，会输出一段 JSON
 ```
 
+> 登录与运行均已接入 `curl_cffi` 的浏览器 TLS 指纹，用于通过 i茅台应用层 WAF。若本机发码返回 `HTTP 480 / code 4010`，通常是发送频率限制或代理出口被风控：等待 60 秒后重试，并确保 **不要走代理**。也可以先在 i茅台 App 内点“获取验证码”，再用：
+>
+> ```bash
+> python -m imaotai.login --mobile 13800000000 --skip-vcode --code 123456
+> ```
+
 输出的 JSON 对象如下（多个账号放进数组）：
 
 ```json

@@ -4,14 +4,23 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import random
 import time
+import uuid
 from typing import Any
 from urllib.parse import urlparse
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+
+try:
+    from curl_cffi import requests as curl_requests
+    from curl_cffi.requests.exceptions import RequestException as CurlRequestException
+except ImportError:  # pragma: no cover - optional browser TLS fallback
+    curl_requests = None
+    CurlRequestException = OSError
 
 from .constants import (
     APP_BUNDLE_ID,
@@ -32,6 +41,22 @@ class ApiError(RuntimeError):
         super().__init__(message)
         self.code = code
         self.payload = payload or {}
+
+
+def _post_json(url: str, headers: dict[str, str], payload: dict[str, Any], timeout: float = 15.0) -> Any:
+    """优先使用浏览器 TLS 指纹发送登录类请求，规避 WAF 对普通客户端指纹的拦截。"""
+    if curl_requests is not None:
+        try:
+            return curl_requests.post(
+                url,
+                headers=headers,
+                json=payload,
+                timeout=timeout,
+                impersonate="chrome",
+            )
+        except (CurlRequestException, OSError, ValueError):
+            pass
+    return requests.post(url, headers=headers, data=json.dumps(payload), timeout=timeout)
 
 
 def _haversine(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -111,7 +136,22 @@ class MoutaiClient:
 
     def _request(self, method: str, url: str, *, headers: dict[str, str] | None = None, **kwargs: Any) -> dict[str, Any]:
         kwargs.setdefault("timeout", self.timeout)
-        response = self.session.request(method, url, headers=headers, **kwargs)
+        # i茅台应用层有阿里云 WAF：普通 requests 的 TLS 指纹会被 403。
+        # 优先使用 curl_cffi 的 Chrome 指纹；本地 mock 或 curl_cffi 缺失时回退 requests。
+        response = None
+        if curl_requests is not None:
+            try:
+                response = curl_requests.request(
+                    method,
+                    url,
+                    headers=headers,
+                    impersonate="chrome",
+                    **kwargs,
+                )
+            except (CurlRequestException, OSError, ValueError):
+                response = None
+        if response is None:
+            response = self.session.request(method, url, headers=headers, **kwargs)
         text = response.text or ""
         if response.status_code >= 400:
             raise ApiError(f"HTTP {response.status_code}: {text[:240]}", code=response.status_code)
@@ -134,7 +174,13 @@ class MoutaiClient:
     # ------------------------------------------------------------------ login
 
     @staticmethod
-    def send_vcode(mobile: str, device_id: str, mt_version: str = DEFAULT_MT_VERSION) -> dict[str, Any]:
+    def send_vcode(
+        mobile: str,
+        device_id: str,
+        mt_version: str = DEFAULT_MT_VERSION,
+        lat: str = "",
+        lng: str = "",
+    ) -> dict[str, Any]:
         timestamp = int(time.time() * 1000)
         payload = {
             "mobile": mobile,
@@ -146,20 +192,42 @@ class MoutaiClient:
             "MT-APP-Version": mt_version,
             "User-Agent": UA_IOS,
             "Content-Type": "application/json",
+            "MT-Info": MT_INFO,
+            "MT-K": str(int(time.time() * 1000)),
+            "MT-Network-Type": "WIFI",
+            "MT-User-Tag": "0",
+            "MT-Bundle-ID": APP_BUNDLE_ID,
+            "Accept-Language": "zh-Hans-CN;q=1",
+            "MT-Token": "1",
+            "MT-Request-ID": str(uuid.uuid4()),
         }
-        response = requests.post(
-            f"{BASE_APP}/xhr/front/user/register/vcode",
-            headers=headers,
-            data=json.dumps(payload),
-            timeout=15,
-        )
-        data = response.json()
+        if lat and lng:
+            headers["MT-Lat"] = lat
+            headers["MT-Lng"] = lng
+        mt_r = os.getenv("IMAOTAI_MT_R", "").strip()
+        if mt_r:
+            headers["MT-R"] = mt_r
+        response = _post_json(f"{BASE_APP}/xhr/front/user/register/vcode", headers, payload)
+        text = response.text or ""
+        if response.status_code >= 400:
+            raise ApiError(f"发送验证码 HTTP {response.status_code}: {text[:240]}", code=response.status_code)
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ApiError(f"发送验证码返回非 JSON: {text[:240]}") from exc
         if data.get("code") != 2000:
             raise ApiError(f"发送验证码失败: {data.get('message')}", code=data.get("code"), payload=data)
         return data
 
     @staticmethod
-    def login(mobile: str, code: str, device_id: str, mt_version: str = DEFAULT_MT_VERSION) -> dict[str, Any]:
+    def login(
+        mobile: str,
+        code: str,
+        device_id: str,
+        mt_version: str = DEFAULT_MT_VERSION,
+        lat: str = "",
+        lng: str = "",
+    ) -> dict[str, Any]:
         timestamp = int(time.time() * 1000)
         payload = {
             "mobile": mobile,
@@ -173,14 +241,29 @@ class MoutaiClient:
             "MT-APP-Version": mt_version,
             "User-Agent": UA_IOS,
             "Content-Type": "application/json",
+            "MT-Info": MT_INFO,
+            "MT-K": str(int(time.time() * 1000)),
+            "MT-Network-Type": "WIFI",
+            "MT-User-Tag": "0",
+            "MT-Bundle-ID": APP_BUNDLE_ID,
+            "Accept-Language": "zh-Hans-CN;q=1",
+            "MT-Token": "1",
+            "MT-Request-ID": str(uuid.uuid4()),
         }
-        response = requests.post(
-            f"{BASE_APP}/xhr/front/user/register/login",
-            headers=headers,
-            data=json.dumps(payload),
-            timeout=15,
-        )
-        data = response.json()
+        if lat and lng:
+            headers["MT-Lat"] = lat
+            headers["MT-Lng"] = lng
+        mt_r = os.getenv("IMAOTAI_MT_R", "").strip()
+        if mt_r:
+            headers["MT-R"] = mt_r
+        response = _post_json(f"{BASE_APP}/xhr/front/user/register/login", headers, payload)
+        text = response.text or ""
+        if response.status_code >= 400:
+            raise ApiError(f"登录 HTTP {response.status_code}: {text[:240]}", code=response.status_code)
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ApiError(f"登录返回非 JSON: {text[:240]}") from exc
         if data.get("code") != 2000:
             raise ApiError(f"登录失败: {data.get('message')}", code=data.get("code"), payload=data)
         return data.get("data", {})
