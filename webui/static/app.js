@@ -1,0 +1,456 @@
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+
+const state = { data: null, stream: null, running: false };
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      "X-IMAOTAI-UI": "1",
+      ...(options.headers || {}),
+    },
+  });
+  const text = await response.text();
+  let payload = {};
+  try {
+    payload = text ? JSON.parse(text) : {};
+  } catch {
+    payload = { detail: text };
+  }
+  if (!response.ok) {
+    throw new Error(payload.detail || `HTTP ${response.status}`);
+  }
+  return payload;
+}
+
+function esc(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function toast(message, type = "ok") {
+  const node = document.createElement("div");
+  node.className = `toast ${type}`;
+  node.textContent = message;
+  $("#toastWrap").appendChild(node);
+  setTimeout(() => node.remove(), 3600);
+}
+
+function openModal(id) {
+  $(`#${id}`).hidden = false;
+}
+
+function closeModal(id) {
+  $(`#${id}`).hidden = true;
+}
+
+function tokenBadge(days) {
+  if (days === null || days === undefined) return `<span class="chip">Token 未知</span>`;
+  if (days <= 0) return `<span class="chip bad">Token 已过期</span>`;
+  if (days <= 3) return `<span class="chip warn">Token ${days} 天</span>`;
+  return `<span class="chip good">Token ${days} 天</span>`;
+}
+
+function renderAccounts() {
+  const accounts = state.data?.accounts || [];
+  const list = $("#accountList");
+  $("#accountSummary").textContent = accounts.length
+    ? `${accounts.length} 个账号 · ${accounts.filter((a) => a.ready).length} 个可用`
+    : "暂无账号";
+
+  if (!accounts.length) {
+    list.innerHTML = `<div class="empty">还没有账号<br>点击右上角「+ 添加账号」开始</div>`;
+    return;
+  }
+
+  list.innerHTML = accounts
+    .map((account) => {
+      const products = (account.product_ids || []).length
+        ? `商品 ${account.product_ids.length} 个`
+        : "商品：当日全部";
+      const meta = [account.province, account.city].filter(Boolean).join(" ") || "未设置地区";
+      return `
+        <article class="account-card ${account.ready ? "" : "offline"}">
+          <div class="ac-head">
+            <div class="ac-label">${esc(account.label)}</div>
+            ${tokenBadge(account.token_days)}
+          </div>
+          <div class="ac-phone">${esc(account.mobile_masked)}</div>
+          <div class="ac-meta">${esc(meta)} · ${esc(account.shop_mode)}</div>
+          <div class="ac-chips">
+            <span class="chip">v${esc(account.mt_version)}</span>
+            <span class="chip">${esc(products)}</span>
+            ${account.has_mt_r ? '<span class="chip">MT-R</span>' : ""}
+          </div>
+          <div class="ac-foot">
+            <span class="hint" style="margin:0">UID ${esc(account.user_id || "-")}</span>
+            <div class="ac-actions">
+              <button data-act="edit" data-id="${esc(account.id)}">编辑</button>
+              <button data-act="del" data-id="${esc(account.id)}" class="danger">删除</button>
+            </div>
+          </div>
+        </article>`;
+    })
+    .join("");
+}
+
+function renderSettings(settings) {
+  $("#schedReserve").textContent = state.data?.schedule?.reserve || "08:55";
+  $("#schedQuery").textContent = state.data?.schedule?.query || "18:10";
+  if (!settings) return;
+  $("#setReserveTime").value = settings.reserve_time || "09:00";
+  $("#setShopMode").value = settings.shop_mode || "SMART";
+  $("#setProducts").value = settings.product_ids || "";
+  $("#setProvince").value = settings.province || "";
+  $("#setCity").value = settings.city || "";
+  $("#setLat").value = settings.lat || "";
+  $("#setLng").value = settings.lng || "";
+  $("#setProxy").value = settings.proxy || "";
+  $("#setRewards").checked = String(settings.enable_rewards) !== "false";
+  $("#setTravel").checked = String(settings.enable_travel) !== "false";
+  const notify = settings.notify || {};
+  $("#setSckey").placeholder = notify.sckey ? "已配置（留空保持不变）" : "SCT...";
+  $("#setPushplus").placeholder = notify.pushplus ? "已配置（留空保持不变）" : "";
+  $("#setTgToken").placeholder = notify.telegram ? "已配置（留空保持不变）" : "";
+  $("#setTgChat").placeholder = notify.telegram ? "已配置（留空保持不变）" : "";
+  $("#setBark").placeholder = notify.bark ? "已配置（留空保持不变）" : "https://api.day.app/xxx";
+  $("#setWebhook").placeholder = notify.webhook ? "已配置（留空保持不变）" : "";
+}
+
+async function refresh() {
+  try {
+    state.data = await api("/api/state");
+    $("#versionPill").textContent = `v${state.data.version} · App ${state.data.latest_version}`;
+    renderAccounts();
+    renderSettings(state.data.settings);
+    if (state.data.active) {
+      setRunning(true);
+    }
+  } catch (error) {
+    toast(`加载失败：${error.message}`, "err");
+  }
+}
+
+function setRunning(running) {
+  state.running = running;
+  const dot = $("#runDot");
+  dot.classList.toggle("running", running);
+  dot.querySelector("span").textContent = running ? "运行中" : "空闲";
+  $$("#modeGrid button").forEach((button) => {
+    button.disabled = running;
+  });
+}
+
+function consoleLine(line) {
+  let cls = "";
+  if (/成功|✅|正常/.test(line)) cls = "c-ok";
+  else if (/WARNING|失败|❌|错误|Traceback|Error/.test(line)) cls = "c-err";
+  else if (/INFO|远程探测/.test(line)) cls = "c-info";
+  else if (/等待|跳过|尚未/.test(line)) cls = "c-warn";
+  return `<span class="${cls}">${esc(line)}</span>`;
+}
+
+function clearConsole() {
+  $("#console").innerHTML = `<span class="c-muted">等待运行…</span>`;
+  $("#consoleTitle").textContent = "控制台";
+}
+
+function appendConsole(lines) {
+  const box = $("#console");
+  if (box.querySelector(".c-muted")) box.innerHTML = "";
+  for (const line of lines) {
+    box.insertAdjacentHTML("beforeend", `${consoleLine(line)}\n`);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+async function runMode(mode, dryRun = false) {
+  if (state.running) return;
+  clearConsole();
+  try {
+    const payload = await api("/api/run", {
+      method: "POST",
+      body: JSON.stringify({ mode, dry_run: dryRun }),
+    });
+    $("#consoleTitle").textContent = `控制台 · ${mode}${dryRun ? "（试跑）" : ""}`;
+    setRunning(true);
+    attachStream(payload.job_id);
+  } catch (error) {
+    setRunning(false);
+    toast(error.message, "err");
+  }
+}
+
+function attachStream(jobId) {
+  if (state.stream) state.stream.close();
+  const source = new EventSource(`/api/jobs/${jobId}/stream`);
+  state.stream = source;
+  source.onmessage = (event) => {
+    const payload = JSON.parse(event.data);
+    if (payload.line !== undefined) appendConsole([payload.line]);
+    if (payload.done) {
+      source.close();
+      state.stream = null;
+      setRunning(false);
+      appendConsole([
+        `—— 任务结束：${payload.status}（exit ${payload.returncode ?? "-"}） ——`,
+      ]);
+      refresh();
+    }
+  };
+  source.onerror = () => {
+    source.close();
+    state.stream = null;
+    setRunning(false);
+  };
+}
+
+async function sendCode() {
+  const mobile = $("#addMobile").value.trim();
+  if (!/^\d{11}$/.test(mobile)) {
+    toast("请输入 11 位手机号", "err");
+    return;
+  }
+  const button = $("#btnSendCode");
+  button.disabled = true;
+  button.textContent = "发送中…";
+  try {
+    const payload = await api("/api/login/send-code", {
+      method: "POST",
+      body: JSON.stringify({ mobile }),
+    });
+    $("#addHint").textContent = `验证码已发送，设备 ID：${payload.device_id}`;
+    toast("验证码已发送");
+    let left = 60;
+    const timer = setInterval(() => {
+      left -= 1;
+      button.textContent = left > 0 ? `${left}s 后重发` : "重新发送";
+      if (left <= 0) {
+        clearInterval(timer);
+        button.disabled = false;
+      }
+    }, 1000);
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = "发送验证码";
+    toast(`发送失败：${error.message}`, "err");
+  }
+}
+
+async function verifyLogin() {
+  const mobile = $("#addMobile").value.trim();
+  const code = $("#addCode").value.trim();
+  if (!/^\d{11}$/.test(mobile) || !/^\d{4,6}$/.test(code)) {
+    toast("手机号或验证码格式不对", "err");
+    return;
+  }
+  const button = $("#btnVerify");
+  button.disabled = true;
+  button.textContent = "登录中…";
+  try {
+    await api("/api/login/verify", {
+      method: "POST",
+      body: JSON.stringify({
+        mobile,
+        code,
+        label: $("#addLabel").value.trim(),
+        province: $("#addProvince").value.trim(),
+        city: $("#addCity").value.trim(),
+        lat: $("#addLat").value.trim(),
+        lng: $("#addLng").value.trim(),
+        shop_mode: $("#addShopMode").value,
+      }),
+    });
+    toast("账号已保存");
+    closeModal("modalAdd");
+    $("#addCode").value = "";
+    await refresh();
+  } catch (error) {
+    toast(`登录失败：${error.message}`, "err");
+  } finally {
+    button.disabled = false;
+    button.textContent = "登录并保存";
+  }
+}
+
+async function importJson() {
+  const text = $("#jsonInput").value.trim();
+  if (!text) {
+    toast("请粘贴账号 JSON", "err");
+    return;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    toast("JSON 格式错误", "err");
+    return;
+  }
+  const items = Array.isArray(parsed) ? parsed : [parsed];
+  try {
+    for (const item of items) {
+      await api("/api/accounts", { method: "POST", body: JSON.stringify(item) });
+    }
+    toast(`已导入 ${items.length} 个账号`);
+    closeModal("modalAdd");
+    await refresh();
+  } catch (error) {
+    toast(`导入失败：${error.message}`, "err");
+  }
+}
+
+async function saveSettings() {
+  const payload = {
+    reserve_time: $("#setReserveTime").value,
+    shop_mode: $("#setShopMode").value,
+    product_ids: $("#setProducts").value,
+    province: $("#setProvince").value,
+    city: $("#setCity").value,
+    lat: $("#setLat").value,
+    lng: $("#setLng").value,
+    proxy: $("#setProxy").value,
+    enable_rewards: $("#setRewards").checked ? "true" : "false",
+    enable_travel: $("#setTravel").checked ? "true" : "false",
+  };
+  const secrets = {
+    sckey: $("#setSckey").value,
+    pushplus: $("#setPushplus").value,
+    telegram_token: $("#setTgToken").value,
+    telegram_chat: $("#setTgChat").value,
+    bark: $("#setBark").value,
+    webhook: $("#setWebhook").value,
+  };
+  for (const [key, value] of Object.entries(secrets)) {
+    if (value.trim()) payload[key] = value.trim();
+  }
+  try {
+    await api("/api/settings", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    toast("设置已保存");
+    closeModal("modalSettings");
+    await refresh();
+  } catch (error) {
+    toast(`保存失败：${error.message}`, "err");
+  }
+}
+
+async function syncGithub() {
+  const repo = $("#setRepo").value.trim();
+  if (!repo.includes("/")) {
+    toast("仓库格式应为 owner/repo", "err");
+    return;
+  }
+  try {
+    const payload = await api("/api/sync-github", {
+      method: "POST",
+      body: JSON.stringify({ repo }),
+    });
+    toast("已开始同步，请查看控制台");
+    closeModal("modalSettings");
+    clearConsole();
+    $("#consoleTitle").textContent = "控制台 · 同步 GitHub";
+    setRunning(true);
+    attachStream(payload.job_id);
+  } catch (error) {
+    toast(`同步失败：${error.message}`, "err");
+  }
+}
+
+function bind() {
+  $("#btnRefresh").addEventListener("click", refresh);
+  $("#btnAdd").addEventListener("click", () => openModal("modalAdd"));
+  $("#btnSettings").addEventListener("click", () => {
+    renderSettings(state.data?.settings);
+    openModal("modalSettings");
+  });
+  $("#btnClear").addEventListener("click", clearConsole);
+
+  $$("[data-close]").forEach((button) => {
+    button.addEventListener("click", () => closeModal(button.dataset.close));
+  });
+  $$(".modal").forEach((modal) => {
+    modal.addEventListener("click", (event) => {
+      if (event.target === modal) modal.hidden = true;
+    });
+  });
+
+  $$(".tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      $$(".tab").forEach((item) => item.classList.toggle("active", item === tab));
+      const sms = tab.dataset.tab === "sms";
+      $("#paneSms").hidden = !sms;
+      $("#paneJson").hidden = sms;
+    });
+  });
+
+  $("#btnSendCode").addEventListener("click", sendCode);
+  $("#btnVerify").addEventListener("click", verifyLogin);
+  $("#btnImportJson").addEventListener("click", importJson);
+  $("#btnSaveSettings").addEventListener("click", saveSettings);
+  $("#btnSync").addEventListener("click", syncGithub);
+
+  $("#modeGrid").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-mode]");
+    if (!button) return;
+    runMode(button.dataset.mode, button.dataset.dry === "1");
+  });
+
+  $("#accountList").addEventListener("click", async (event) => {
+    const button = event.target.closest("button[data-act]");
+    if (!button) return;
+    const account = (state.data?.accounts || []).find((item) => item.id === button.dataset.id);
+    if (!account) return;
+    if (button.dataset.act === "edit") {
+      $$(".tab")[1].click();
+      $("#jsonInput").value = JSON.stringify(
+        {
+          label: account.label,
+          mobile: account.mobile,
+          user_id: account.user_id,
+          device_id: "",
+          token: "",
+          cookie: "",
+          mt_version: account.mt_version,
+          province: account.province,
+          city: account.city,
+          lat: account.lat,
+          lng: account.lng,
+          shop_id: account.shop_id,
+          shop_mode: account.shop_mode,
+          product_ids: account.product_ids,
+        },
+        null,
+        2
+      );
+      toast("出于安全考虑，编辑时需重新填写 token/cookie/device_id", "err");
+      openModal("modalAdd");
+    } else if (button.dataset.act === "del") {
+      if (!confirm(`确定删除 ${account.mobile_masked}？`)) return;
+      try {
+        await api(`/api/accounts/${encodeURIComponent(account.id)}`, { method: "DELETE" });
+        toast("已删除");
+        await refresh();
+      } catch (error) {
+        toast(`删除失败：${error.message}`, "err");
+      }
+    }
+  });
+}
+
+function tickClock() {
+  const now = new Date();
+  $("#clock").textContent = now.toLocaleTimeString("zh-CN", { hour12: false });
+}
+
+bind();
+tickClock();
+setInterval(tickClock, 1000);
+refresh();
+setInterval(refresh, 30000);

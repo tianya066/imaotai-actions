@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>i茅台 · 控制台</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="glow glow-a"></div>
+  <div class="glow glow-b"></div>
+
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">茅</div>
+        <div class="brand-text">
+          <h1>i茅台 · 控制台</h1>
+          <p>本地管理端 · 预约 / 奖励 / 查询</p>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span class="pill" id="versionPill">v2.0.0</span>
+        <span class="pill muted" id="clock">--:--:--</span>
+        <button class="ghost" id="btnSettings">设置</button>
+        <button class="ghost" id="btnRefresh">刷新</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="panel accounts-panel">
+        <div class="panel-head">
+          <div>
+            <h2>账号</h2>
+            <p class="sub" id="accountSummary">加载中…</p>
+          </div>
+          <button class="primary sm" id="btnAdd">+ 添加账号</button>
+        </div>
+        <div class="account-list" id="accountList"></div>
+        <div class="schedule-box">
+          <div class="schedule-row"><span>自动预约</span><b id="schedReserve">08:55</b></div>
+          <div class="schedule-row"><span>结果查询</span><b id="schedQuery">18:10</b></div>
+          <p class="hint">GitHub Actions / 本地计划任务触发，脚本内部等到 09:00 提交</p>
+        </div>
+      </section>
+
+      <section class="panel run-panel">
+        <div class="panel-head">
+          <div>
+            <h2>运行</h2>
+            <p class="sub">选择模式，日志实时输出</p>
+          </div>
+          <span class="status-dot" id="runDot"><i></i><span>空闲</span></span>
+        </div>
+
+        <div class="mode-grid" id="modeGrid">
+          <button class="mode" data-mode="check"><b>检查</b><span>验证 Token</span></button>
+          <button class="mode" data-mode="query"><b>查结果</b><span>申购记录</span></button>
+          <button class="mode" data-mode="rewards"><b>领奖励</b><span>耐力/小茅运</span></button>
+          <button class="mode" data-mode="travel"><b>旅行</b><span>小茅运旅行</span></button>
+          <button class="mode" data-mode="reserve" data-dry="1"><b>预约试跑</b><span>不提交</span></button>
+          <button class="mode accent" data-mode="all"><b>完整执行</b><span>预约+奖励+旅行</span></button>
+        </div>
+
+        <div class="console-wrap">
+          <div class="console-head">
+            <span id="consoleTitle">控制台</span>
+            <button class="ghost xs" id="btnClear">清空</button>
+          </div>
+          <pre class="console" id="console"><span class="c-muted">等待运行…</span></pre>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 添加账号 -->
+  <div class="modal" id="modalAdd" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>添加账号</h3>
+        <button class="icon-btn" data-close="modalAdd">✕</button>
+      </div>
+      <div class="tabs">
+        <button class="tab active" data-tab="sms">短信登录</button>
+        <button class="tab" data-tab="json">JSON 导入</button>
+      </div>
+
+      <div class="tab-pane" id="paneSms">
+        <label class="field">
+          <span>手机号</span>
+          <div class="row">
+            <input id="addMobile" inputmode="numeric" maxlength="11" placeholder="11 位手机号" />
+            <button class="ghost" id="btnSendCode">发送验证码</button>
+          </div>
+        </label>
+        <label class="field">
+          <span>验证码</span>
+          <input id="addCode" inputmode="numeric" maxlength="6" placeholder="6 位短信验证码" />
+        </label>
+        <div class="grid-2">
+          <label class="field"><span>备注名</span><input id="addLabel" placeholder="主账号" /></label>
+          <label class="field"><span>选店模式</span>
+            <select id="addShopMode">
+              <option value="SMART">SMART · 有货最近</option>
+              <option value="NEAREST">NEAREST · 最近</option>
+              <option value="INVENTORY">INVENTORY · 库存最多</option>
+            </select>
+          </label>
+        </div>
+        <div class="grid-4">
+          <label class="field"><span>省份</span><input id="addProvince" placeholder="四川省" /></label>
+          <label class="field"><span>城市</span><input id="addCity" placeholder="成都市" /></label>
+          <label class="field"><span>纬度</span><input id="addLat" placeholder="30.6667" /></label>
+          <label class="field"><span>经度</span><input id="addLng" placeholder="104.0667" /></label>
+        </div>
+        <p class="hint" id="addHint">发送验证码后 60 秒内有效；登录成功自动保存。</p>
+        <button class="primary block" id="btnVerify">登录并保存</button>
+      </div>
+
+      <div class="tab-pane" id="paneJson" hidden>
+        <label class="field">
+          <span>账号 JSON（对象或数组，格式同 README）</span>
+          <textarea id="jsonInput" rows="12" placeholder='{"mobile":"138...","user_id":"...","device_id":"...","token":"...","cookie":"..."}'></textarea>
+        </label>
+        <button class="primary block" id="btnImportJson">导入</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 设置 -->
+  <div class="modal" id="modalSettings" hidden>
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h3>设置</h3>
+        <button class="icon-btn" data-close="modalSettings">✕</button>
+      </div>
+
+      <div class="settings-grid">
+        <label class="field"><span>预约开始时间</span><input id="setReserveTime" type="time" /></label>
+        <label class="field"><span>默认选店模式</span>
+          <select id="setShopMode">
+            <option value="SMART">SMART</option>
+            <option value="NEAREST">NEAREST</option>
+            <option value="INVENTORY">INVENTORY</option>
+          </select>
+        </label>
+        <label class="field span-2"><span>默认商品 ID（逗号分隔，留空=当日全部）</span><input id="setProducts" placeholder="10941,10056" /></label>
+        <label class="field"><span>省份</span><input id="setProvince" /></label>
+        <label class="field"><span>城市</span><input id="setCity" /></label>
+        <label class="field"><span>纬度</span><input id="setLat" /></label>
+        <label class="field"><span>经度</span><input id="setLng" /></label>
+        <label class="field span-2"><span>代理（可选，http:// 或 socks5h://）</span><input id="setProxy" placeholder="留空=直连" /></label>
+      </div>
+
+      <div class="switch-row">
+        <label class="switch"><input type="checkbox" id="setRewards" /><span></span>领取耐力/小茅运</label>
+        <label class="switch"><input type="checkbox" id="setTravel" /><span></span>运行小茅运旅行</label>
+      </div>
+
+      <h4 class="section-title">消息推送</h4>
+      <div class="settings-grid">
+        <label class="field"><span>Server酱 SendKey</span><input id="setSckey" placeholder="SCT..." /></label>
+        <label class="field"><span>PushPlus Token</span><input id="setPushplus" /></label>
+        <label class="field"><span>Telegram Bot Token</span><input id="setTgToken" /></label>
+        <label class="field"><span>Telegram Chat ID</span><input id="setTgChat" /></label>
+        <label class="field"><span>Bark URL</span><input id="setBark" placeholder="https://api.day.app/xxx" /></label>
+        <label class="field"><span>通用 Webhook</span><input id="setWebhook" /></label>
+      </div>
+
+      <h4 class="section-title">同步到 GitHub</h4>
+      <div class="row">
+        <input id="setRepo" placeholder="owner/repo" value="tianya066/imaotai-actions" />
+        <button class="ghost" id="btnSync">同步账号 Secret</button>
+      </div>
+      <p class="hint">需要本机已登录 GitHub CLI（gh auth login）；同步会写入 IMAOTAI_ACCOUNTS 及省份/城市/坐标变量。</p>
+
+      <div class="modal-foot">
+        <button class="ghost" data-close="modalSettings">取消</button>
+        <button class="primary" id="btnSaveSettings">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-wrap" id="toastWrap"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -132,6 +132,34 @@ python -m imaotai.login --mobile 13800000000
 > 如果改用 GitHub 云 runner，需要在 Secrets 配置 `IMAOTAI_PROXY`（支持 `http://` / `socks5h://`），
 > 指向能访问 i茅台的大陆出口代理；否则接口会返回 429。
 
+## Web 控制台（界面化）
+
+不想敲命令时，用本地网页控制台：
+
+```powershell
+cd D:\My_toolbox\imaotai\imaotai-actions
+python -m webui
+# 或双击 start_webui.bat
+```
+
+浏览器会自动打开 **http://127.0.0.1:8765**（只监听本机，不对外网开放）。
+
+![Web 控制台](docs/screenshots/webui.png)
+
+功能：
+
+| 模块 | 说明 |
+| --- | --- |
+| 账号卡片 | 显示备注、脱敏手机号、地区、选店模式、Token 剩余天数 |
+| 添加账号 | 网页内发短信验证码 → 输入验证码直接登录并保存；也支持粘贴 JSON 导入 |
+| 一键运行 | 检查 / 查结果 / 领奖励 / 旅行 / 预约试跑 / 完整执行，日志实时滚动 |
+| 设置 | 预约时间、默认商品、地区坐标、代理、奖励与旅行开关、5 种推送渠道 |
+| 同步 GitHub | 一键把账号写入仓库 Secret `IMAOTAI_ACCOUNTS`，并同步省份/城市/坐标变量 |
+
+控制台直接读写项目根目录的 `config.json` 与 `.env`，与命令行、计划任务、Actions 完全共用同一份配置。
+
+安全约束：服务只绑定 `127.0.0.1`；所有写操作额外要求 `X-IMAOTAI-UI: 1` 请求头，防止其他网页跨站调用。
+
 ## 账号字段说明
 
 | 字段 | 必填 | 说明 |
@@ -355,6 +383,12 @@ gh api repos/tianya066/imaotai-actions/actions/runners --jq '.runners[] | {name,
 ```
 imaotai-actions/
 ├── .github/workflows/imaotai.yml   # GitHub Actions
+├── start_webui.bat                 # 双击启动 Web 控制台
+├── webui/                          # 本地网页控制台（FastAPI + 原生前端）
+│   ├── server.py                   # API：账号 / 设置 / 任务 / 日志流
+│   ├── store.py                    # config.json 与 .env 读写
+│   ├── jobs.py                     # 子进程任务与日志缓冲
+│   └── static/                     # index.html / style.css / app.js
 ├── imaotai/
 │   ├── __main__.py                 # python -m imaotai
 │   ├── main.py                     # 业务流程编排
