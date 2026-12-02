@@ -160,6 +160,49 @@ python -m webui
 
 安全约束：服务只绑定 `127.0.0.1`；所有写操作额外要求 `X-IMAOTAI-UI: 1` 请求头，防止其他网页跨站调用。
 
+## 懒人包（免安装 Python）
+
+不想装 Python、不想配环境，直接下载对应平台的压缩包：
+
+**[→ 下载最新 Release](https://github.com/tianya066/imaotai-actions/releases/latest)**
+
+| 平台 | 文件 | 启动方式 |
+| --- | --- | --- |
+| Windows x64 | `imaotai-lazy-windows-x64.zip` | 解压后双击 `imaotai-console.exe` 或 `启动控制台.bat` |
+| Linux x64 | `imaotai-lazy-linux-x64.zip` | `chmod +x imaotai-console start.sh && ./start.sh` |
+| macOS Apple Silicon | `imaotai-lazy-macos-arm64.zip` | 右键 `imaotai-console` → 打开（首次绕过 Gatekeeper） |
+| macOS Intel | `imaotai-lazy-macos-x64.zip` | 同上 |
+
+压缩包内已包含 Python 运行时、全部依赖和 Web 前端，解压即用：
+
+```
+imaotai-lazy-<平台>/
+├── imaotai-console(.exe)   # 双击 = Web 控制台；带 --mode = 命令行
+├── _internal/              # 内置 Python 与依赖
+├── 启动控制台.bat           # Windows 一键启动
+├── start.sh                # Linux/macOS 一键启动
+├── config.example.json     # 配置示例
+└── 使用说明.txt
+```
+
+命令行/定时任务同样可用这个可执行文件：
+
+```bash
+./imaotai-console --mode all        # 完整执行
+./imaotai-console --mode check      # 检查账号
+./imaotai-console --mode query      # 查询结果
+```
+
+自己构建当前平台的包：
+
+```bash
+pip install -r requirements.txt pyinstaller
+python packaging/build.py
+# 产物：dist/imaotai-lazy-<平台>.zip
+```
+
+三平台自动构建由 `.github/workflows/build-release.yml` 完成：手动触发只产出 Artifact；推送 `v*` 标签（或填写 `release_tag`）会自动创建 GitHub Release 并附上全部压缩包。
+
 ## 账号字段说明
 
 | 字段 | 必填 | 说明 |

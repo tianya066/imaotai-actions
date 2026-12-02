@@ -5,14 +5,14 @@ from __future__ import annotations
 import json
 import logging
 import os
-from pathlib import Path
 
 import requests
 
 from .constants import DEFAULT_MT_VERSION, ITUNES_LOOKUP_URL
+from .paths import app_root
 
 LOGGER = logging.getLogger("imaotai.version")
-CACHE_FILE = Path(__file__).resolve().parent.parent / ".cache" / "mt_version.json"
+CACHE_FILE = app_root() / ".cache" / "mt_version.json"
 
 
 def _read_cache() -> str:
@@ -62,4 +62,3 @@ def resolve_mt_version(configured: str = "") -> str:
         cached = _read_cache()
         LOGGER.warning("远程探测版本失败（%s），使用缓存 %s", exc, cached or DEFAULT_MT_VERSION)
         return cached or DEFAULT_MT_VERSION
-

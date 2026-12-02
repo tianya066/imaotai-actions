@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -16,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from imaotai.client import ApiError, MoutaiClient
 from imaotai.constants import DEFAULT_MT_VERSION
 from imaotai.crypto import jwt_expiry
+from imaotai.paths import resource_path
 from webui.jobs import JobManager
 from webui.store import (
     delete_account,
@@ -27,7 +27,7 @@ from webui.store import (
     write_env,
 )
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
+STATIC_DIR = resource_path("webui", "static")
 app = FastAPI(title="i茅台控制台", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 

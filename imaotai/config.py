@@ -14,11 +14,12 @@ from typing import Any
 
 from .constants import DEFAULT_MT_VERSION, SHOP_MODES
 from .models import Account
+from .paths import app_root
 from .utils import parse_bool, split_list
 
 LOGGER = logging.getLogger("imaotai.config")
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
+ROOT_DIR = app_root()
 CONFIG_FILE = ROOT_DIR / "config.json"
 ENV_FILE = ROOT_DIR / ".env"
 

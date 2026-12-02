@@ -8,3 +8,6 @@ config.json
 *.egg-info/
 venv/
 .venv/
+dist/
+build/
+*.spec

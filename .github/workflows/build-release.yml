@@ -1,0 +1,74 @@
+name: build-lazy-package
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "填写则创建 GitHub Release（如 v1.0.0），留空只产出 Artifact"
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: windows-x64
+          - os: ubuntu-22.04
+            artifact: linux-x64
+          - os: macos-14
+            artifact: macos-arm64
+          - os: macos-13
+            artifact: macos-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        shell: bash
+        run: |
+          python -m pip install -U pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: 构建懒人包
+        shell: bash
+        run: python packaging/build.py
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: imaotai-lazy-${{ matrix.artifact }}
+          path: dist/imaotai-lazy-*.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    if: ${{ github.event.inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/') }}
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载全部产物
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: 创建 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.release_tag || github.ref_name }}
+          name: ${{ github.event.inputs.release_tag || github.ref_name }}
+          generate_release_notes: true
+          files: artifacts/**/*.zip

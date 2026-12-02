@@ -7,7 +7,9 @@ import os
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parent.parent
+from imaotai.paths import app_root
+
+ROOT = app_root()
 CONFIG_FILE = ROOT / "config.json"
 ENV_FILE = ROOT / ".env"
 
