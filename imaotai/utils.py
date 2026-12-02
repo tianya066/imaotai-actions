@@ -6,12 +6,15 @@ import functools
 import random
 import time
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from datetime import time as dt_time
 from typing import Any, TypeVar
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-CN_TZ = ZoneInfo("Asia/Shanghai")
+try:
+    CN_TZ = ZoneInfo("Asia/Shanghai")
+except ZoneInfoNotFoundError:  # Windows/macOS 精简 Python 可能没有系统时区库
+    CN_TZ = timezone(timedelta(hours=8), name="Asia/Shanghai")
 T = TypeVar("T")
 
 
@@ -84,4 +87,3 @@ def split_list(value: str | list[str] | None) -> list[str]:
     if isinstance(value, list):
         return [str(item).strip() for item in value if str(item).strip()]
     return [item.strip() for item in str(value).replace("，", ",").split(",") if item.strip()]
-
