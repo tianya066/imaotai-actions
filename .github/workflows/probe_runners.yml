@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -18,6 +18,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt
       - name: Query from runner
+        shell: bash
         env:
           IMAOTAI_ACCOUNTS: ${{ secrets.IMAOTAI_ACCOUNTS }}
           IMAOTAI_MT_VERSION: ${{ secrets.IMAOTAI_MT_VERSION }}
@@ -26,4 +27,19 @@ jobs:
           IMAOTAI_LAT: ${{ vars.IMAOTAI_LAT }}
           IMAOTAI_LNG: ${{ vars.IMAOTAI_LNG }}
           IMAOTAI_SHOP_MODE: SMART
-        run: python -m imaotai --mode query
+        run: |
+          python - <<'PY'
+          import json, os, sys
+          from imaotai.models import Account
+          from imaotai.client import MoutaiClient
+          raw = json.loads(os.environ["IMAOTAI_ACCOUNTS"])
+          items = raw.get("accounts", raw) if isinstance(raw, dict) else raw
+          account = Account.from_dict(items[0])
+          print("egress check for", account.display_name)
+          try:
+              rows = MoutaiClient(account).query_results()
+              print("QUERY_OK rows=", len(rows))
+          except Exception as exc:
+              print("QUERY_FAIL:", type(exc).__name__, str(exc)[:300])
+              sys.exit(1)
+          PY
