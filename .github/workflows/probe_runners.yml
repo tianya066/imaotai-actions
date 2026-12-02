@@ -5,43 +5,44 @@ on:
 
 jobs:
   probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - name: Query from runner
-        shell: bash
+      - name: Endpoint matrix from runner
         env:
           PYTHONIOENCODING: utf-8
           IMAOTAI_ACCOUNTS: ${{ secrets.IMAOTAI_ACCOUNTS }}
-          IMAOTAI_MT_VERSION: ${{ secrets.IMAOTAI_MT_VERSION }}
-          IMAOTAI_PROVINCE: ${{ vars.IMAOTAI_PROVINCE }}
-          IMAOTAI_CITY: ${{ vars.IMAOTAI_CITY }}
-          IMAOTAI_LAT: ${{ vars.IMAOTAI_LAT }}
-          IMAOTAI_LNG: ${{ vars.IMAOTAI_LNG }}
-          IMAOTAI_SHOP_MODE: SMART
         run: |
           python - <<'PY'
-          import json, os, sys
+          import json, os, time
+          import requests
+          from curl_cffi import requests as crequests
           from imaotai.models import Account
-          from imaotai.client import MoutaiClient
           raw = json.loads(os.environ["IMAOTAI_ACCOUNTS"])
           items = raw.get("accounts", raw) if isinstance(raw, dict) else raw
           account = Account.from_dict(items[0])
-          print("egress check ok, account loaded")
+          ts = int(time.time() // 86400 * 86400 * 1000)
+          urls = {
+              "session": f"https://app.moutai519.com.cn/xhr/front/mall/index/session/get/{ts}",
+              "session_static": f"https://static.moutai519.com.cn/mt-backend/xhr/front/mall/index/session/get/{ts}",
+              "app_root": "https://app.moutai519.com.cn/",
+              "h5_root": "https://h5.moutai519.com.cn/",
+          }
+          for name, url in urls.items():
+              for kind, fn in (("requests", requests.get), ("curl_cffi", lambda u: crequests.get(u, impersonate="chrome", timeout=20))):
+                  try:
+                      r = fn(url)
+                      print(f"{name}/{kind}: HTTP {r.status_code} len={len(r.content)} body={r.text[:80]!r}")
+                  except Exception as exc:
+                      print(f"{name}/{kind}: ERR {type(exc).__name__} {str(exc)[:120]}")
           try:
-              rows = MoutaiClient(account).query_results()
+              rows = __import__("imaotai.client", fromlist=["MoutaiClient"]).MoutaiClient(account).query_results()
               print("QUERY_OK rows=", len(rows))
           except Exception as exc:
-              print("QUERY_FAIL:", type(exc).__name__, str(exc)[:300])
-              sys.exit(1)
+              print("QUERY_FAIL:", type(exc).__name__, str(exc)[:200])
           PY
-
