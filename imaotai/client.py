@@ -43,8 +43,15 @@ class ApiError(RuntimeError):
         self.payload = payload or {}
 
 
-def _post_json(url: str, headers: dict[str, str], payload: dict[str, Any], timeout: float = 15.0) -> Any:
+def _post_json(
+    url: str,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    timeout: float = 15.0,
+    proxy: str | None = None,
+) -> Any:
     """优先使用浏览器 TLS 指纹发送登录类请求，规避 WAF 对普通客户端指纹的拦截。"""
+    proxies = {"http": proxy, "https": proxy} if proxy else None
     if curl_requests is not None:
         try:
             return curl_requests.post(
@@ -53,10 +60,11 @@ def _post_json(url: str, headers: dict[str, str], payload: dict[str, Any], timeo
                 json=payload,
                 timeout=timeout,
                 impersonate="chrome",
+                proxies=proxies,
             )
         except (CurlRequestException, OSError, ValueError):
             pass
-    return requests.post(url, headers=headers, data=json.dumps(payload), timeout=timeout)
+    return requests.post(url, headers=headers, data=json.dumps(payload), timeout=timeout, proxies=proxies)
 
 
 def _haversine(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -68,11 +76,14 @@ def _haversine(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
 
 
 class MoutaiClient:
-    def __init__(self, account: Account, timeout: float = 15.0):
+    def __init__(self, account: Account, timeout: float = 15.0, proxies: str | None = None):
         self.account = account
         self.timeout = timeout
+        self.proxies = proxies or os.getenv("IMAOTAI_PROXY", "").strip() or None
         self.mt_version = account.mt_version or DEFAULT_MT_VERSION
         self.session = requests.Session()
+        if self.proxies:
+            self.session.proxies.update({"http": self.proxies, "https": self.proxies})
         retry = Retry(
             total=2,
             connect=2,
@@ -147,11 +158,13 @@ class MoutaiClient:
         response = None
         if curl_requests is not None:
             try:
+                proxy_map = {"http": self.proxies, "https": self.proxies} if self.proxies else None
                 response = curl_requests.request(
                     method,
                     url,
                     headers=headers,
                     impersonate="chrome",
+                    proxies=proxy_map,
                     **kwargs,
                 )
             except (CurlRequestException, OSError, ValueError):
@@ -186,6 +199,7 @@ class MoutaiClient:
         mt_version: str = DEFAULT_MT_VERSION,
         lat: str = "",
         lng: str = "",
+        proxy: str | None = None,
     ) -> dict[str, Any]:
         timestamp = int(time.time() * 1000)
         payload = {
@@ -213,7 +227,12 @@ class MoutaiClient:
         mt_r = os.getenv("IMAOTAI_MT_R", "").strip()
         if mt_r:
             headers["MT-R"] = mt_r
-        response = _post_json(f"{BASE_APP}/xhr/front/user/register/vcode", headers, payload)
+        response = _post_json(
+            f"{BASE_APP}/xhr/front/user/register/vcode",
+            headers,
+            payload,
+            proxy=proxy or os.getenv("IMAOTAI_PROXY", "").strip() or None,
+        )
         text = response.text or ""
         if response.status_code >= 400:
             raise ApiError(f"发送验证码 HTTP {response.status_code}: {text[:240]}", code=response.status_code)
@@ -233,6 +252,7 @@ class MoutaiClient:
         mt_version: str = DEFAULT_MT_VERSION,
         lat: str = "",
         lng: str = "",
+        proxy: str | None = None,
     ) -> dict[str, Any]:
         timestamp = int(time.time() * 1000)
         payload = {
@@ -262,7 +282,12 @@ class MoutaiClient:
         mt_r = os.getenv("IMAOTAI_MT_R", "").strip()
         if mt_r:
             headers["MT-R"] = mt_r
-        response = _post_json(f"{BASE_APP}/xhr/front/user/register/login", headers, payload)
+        response = _post_json(
+            f"{BASE_APP}/xhr/front/user/register/login",
+            headers,
+            payload,
+            proxy=proxy or os.getenv("IMAOTAI_PROXY", "").strip() or None,
+        )
         text = response.text or ""
         if response.status_code >= 400:
             raise ApiError(f"登录 HTTP {response.status_code}: {text[:240]}", code=response.status_code)

@@ -28,6 +28,10 @@ jobs:
             sleep 3
           done
           echo '--- trace ---'; cat /tmp/trace || true
+          echo '--- ipv4 egress ---'; curl -4 -sS --socks5-hostname 127.0.0.1:40000 --connect-timeout 8 --max-time 15 https://api.ipify.org || true; echo
+          echo '--- ipv6 egress ---'; curl -6 -sS --socks5-hostname 127.0.0.1:40000 --connect-timeout 8 --max-time 15 https://api6.ipify.org || true; echo
+          echo '--- app ipv4 ---'; curl -4 -sS -o /tmp/app4 -w 'HTTP %{http_code}\n' --socks5-hostname 127.0.0.1:40000 --connect-timeout 8 --max-time 20 https://app.moutai519.com.cn/ || true; head -c 100 /tmp/app4 || true; echo
+          echo '--- app ipv6 ---'; curl -6 -sS -o /tmp/app6 -w 'HTTP %{http_code}\n' --socks5-hostname 127.0.0.1:40000 --connect-timeout 8 --max-time 20 https://app.moutai519.com.cn/ || true; head -c 100 /tmp/app6 || true; echo
           echo '--- warp status ---'; warp-cli --accept-tos status || true
       - name: Query through WARP
         env:
@@ -46,7 +50,6 @@ jobs:
           ts = int(time.time() // 86400 * 86400 * 1000)
           for name, url in {
               "trace": "https://www.cloudflare.com/cdn-cgi/trace",
-              "session": f"https://app.moutai519.com.cn/xhr/front/mall/index/session/get/{ts}",
               "app_root": "https://app.moutai519.com.cn/",
               "h5_root": "https://h5.moutai519.com.cn/",
           }.items():
