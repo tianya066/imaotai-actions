@@ -20,6 +20,7 @@ jobs:
       - name: Query from runner
         shell: bash
         env:
+          PYTHONIOENCODING: utf-8
           IMAOTAI_ACCOUNTS: ${{ secrets.IMAOTAI_ACCOUNTS }}
           IMAOTAI_MT_VERSION: ${{ secrets.IMAOTAI_MT_VERSION }}
           IMAOTAI_PROVINCE: ${{ vars.IMAOTAI_PROVINCE }}
@@ -35,7 +36,7 @@ jobs:
           raw = json.loads(os.environ["IMAOTAI_ACCOUNTS"])
           items = raw.get("accounts", raw) if isinstance(raw, dict) else raw
           account = Account.from_dict(items[0])
-          print("egress check for", account.display_name)
+          print("egress check ok, account loaded")
           try:
               rows = MoutaiClient(account).query_results()
               print("QUERY_OK rows=", len(rows))
