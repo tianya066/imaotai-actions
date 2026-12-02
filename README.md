@@ -158,16 +158,197 @@ python -m imaotai.login --mobile 13800000000
 
 多账号用 `&` 连接。
 
-## 本地运行
+## 本地部署
 
-```bash
-cp config.example.json config.json   # 填入真实账号
-python -m imaotai --mode check       # 检查账号
-python -m imaotai --mode reserve --dry-run
-python -m imaotai --mode all
+两种本地部署方式，任选其一：
+
+| 方式 | 适用场景 | 是否依赖 GitHub |
+| --- | --- | --- |
+| **A. Windows 计划任务** | 只想让电脑每天自动跑，不需要 GitHub | 否 |
+| **B. 自托管 Actions Runner** | 保留 GitHub 的流水线、手动触发、日志与推送 | 是（本仓库当前使用此方式） |
+
+### 方式 A：Windows 计划任务（纯本地）
+
+**1）环境要求**
+
+- Windows 10/11 或 Windows Server
+- Python **3.12**（`python --version` 能输出版本号）
+- 能直连 `app.moutai519.com.cn`（**不要挂梯子/代理**，境外出口会被 WAF 拦截）
+
+**2）安装依赖**
+
+```powershell
+cd D:\My_toolbox\imaotai\imaotai-actions
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -U pip
+pip install -r requirements.txt
 ```
 
-也可以用环境变量 `IMAOTAI_ACCOUNTS`（JSON 字符串）或 `.env` 文件。
+**3）登录并生成账号配置**
+
+```powershell
+python -m imaotai.login --mobile 你的手机号
+# 收到短信后输入验证码，脚本会打印一段 JSON
+```
+
+如果本机发码返回 `HTTP 480 / code 4010`（发码被限流），先在 i茅台 App 内点一次“获取验证码”，再用：
+
+```powershell
+python -m imaotai.login --mobile 你的手机号 --skip-vcode --code 123456
+```
+
+**4）写入配置文件**
+
+把上一步输出的 JSON 数组保存为项目根目录的 `config.json`（可直接复制 `config.example.json` 修改）：
+
+```json
+{
+  "accounts": [
+    {
+      "label": "主账号",
+      "mobile": "你的手机号",
+      "user_id": "登录返回的 userId",
+      "device_id": "登录时的 device_id",
+      "token": "登录返回的 token",
+      "cookie": "登录返回的 cookie",
+      "mt_version": "1.9.20",
+      "province": "四川省",
+      "city": "成都市",
+      "lat": "30.6667",
+      "lng": "104.0667",
+      "shop_id": "AUTO",
+      "shop_mode": "SMART",
+      "product_ids": []
+    }
+  ]
+}
+```
+
+> `config.json` 已在 `.gitignore` 里，不会被提交。也可以改用项目根目录的 `.env`：
+>
+> ```ini
+> IMAOTAI_ACCOUNTS={"accounts":[...]}
+> IMAOTAI_PROVINCE=四川省
+> IMAOTAI_CITY=成都市
+> IMAOTAI_LAT=30.6667
+> IMAOTAI_LNG=104.0667
+> IMAOTAI_SHOP_MODE=SMART
+> SCKEY=你的Server酱Key
+> ```
+
+**5）先验证再跑**
+
+```powershell
+python -m imaotai --mode check          # 验证 token 是否有效
+python -m imaotai --mode query          # 查询申购记录
+python -m imaotai --mode reserve --dry-run   # 走流程但不真正提交
+python -m imaotai --mode all            # 完整执行
+```
+
+运行模式一览：
+
+| `--mode` | 作用 | 建议时间 |
+| --- | --- | --- |
+| `all` | 预约 + 领奖 + 旅行 + 查结果 | 每日 08:55 启动 |
+| `reserve` | 只做预约 | 09:00 |
+| `rewards` | 只领耐力值/小茅运 | 任意 |
+| `travel` | 只跑小茅运旅行（9:00-20:00） | 09:12 |
+| `special` | 周末欢乐购 / 月末 / 生肖专场（可加 `--special weekend`） | 按活动时间 |
+| `query` | 只查申购结果 | 18:10 |
+| `check` | 只校验账号与 token | 任意 |
+
+**6）注册 Windows 计划任务**
+
+以**管理员** PowerShell 执行（路径按实际修改）：
+
+```powershell
+$py     = "D:\My_toolbox\imaotai\imaotai-actions\.venv\Scripts\python.exe"
+$wd     = "D:\My_toolbox\imaotai\imaotai-actions"
+
+$action  = New-ScheduledTaskAction -Execute $py -Argument "-m imaotai --mode all" -WorkingDirectory $wd
+$trigger = New-ScheduledTaskTrigger -Daily -At 08:55
+$setting = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -ExecutionTimeLimit (New-TimeSpan -Hours 3)
+Register-ScheduledTask -TaskName "iMaoTai-AutoReserve" -Action $action -Trigger $trigger -Settings $setting -RunLevel Highest
+
+$action2  = New-ScheduledTaskAction -Execute $py -Argument "-m imaotai --mode query" -WorkingDirectory $wd
+$trigger2 = New-ScheduledTaskTrigger -Daily -At 18:10
+Register-ScheduledTask -TaskName "iMaoTai-QueryResult" -Action $action2 -Trigger $trigger2 -Settings $setting -RunLevel Highest
+```
+
+管理命令：
+
+```powershell
+Start-ScheduledTask  -TaskName "iMaoTai-AutoReserve"   # 立即跑一次
+Get-ScheduledTaskInfo -TaskName "iMaoTai-AutoReserve"  # 看上次结果
+Unregister-ScheduledTask -TaskName "iMaoTai-AutoReserve" -Confirm:$false
+```
+
+> 脚本内部会自己等到 09:00 再提交，所以计划任务设在 08:55 即可；即使延迟到 09:10，仍在 9:00-12:00 窗口内。
+
+**7）代理（可选）**
+
+如果本机必须走代理才能访问外网，设置环境变量（支持 `http://` 与 `socks5h://`）：
+
+```powershell
+$env:IMAOTAI_PROXY = "http://127.0.0.1:7897"
+```
+
+注意：**发码/登录建议直连**，代理出口在境外时容易被风控返回 `4010`。
+
+### 方式 B：自托管 GitHub Actions Runner（本仓库当前方案）
+
+GitHub 云 runner 的出口 IP 会被 `app.moutai519.com.cn` 直接返回 `HTTP 429`，所以本仓库使用本机 runner 执行。
+
+**1）生成注册 token**（在仓库目录执行，token 1 小时有效）
+
+```powershell
+gh api -X POST repos/tianya066/imaotai-actions/actions/runners/registration-token --jq .token
+```
+
+**2）下载并解压 runner**
+
+```powershell
+$ProgressPreference = "SilentlyContinue"
+New-Item -ItemType Directory -Force D:\actions-runner | Out-Null
+Invoke-WebRequest "https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-win-x64-2.338.2.zip" `
+  -OutFile "$env:TEMP\actions-runner.zip"
+Expand-Archive "$env:TEMP\actions-runner.zip" -DestinationPath D:\actions-runner -Force
+```
+
+**3）注册为 Windows 服务**
+
+```powershell
+cd D:\actions-runner
+.\config.cmd --unattended `
+  --url https://github.com/tianya066/imaotai-actions `
+  --token <上一步的TOKEN> `
+  --name imaotai-local `
+  --labels self-hosted,Windows,X64,imaotai `
+  --work D:\My_toolbox\imaotai\runner-work `
+  --runasservice
+```
+
+**4）常用维护**
+
+```powershell
+Get-Service actions.runner.*            # 查看服务状态
+Restart-Service actions.runner.tianya066-imaotai-actions.imaotai-local
+gh api repos/tianya066/imaotai-actions/actions/runners --jq '.runners[] | {name,status,busy}'
+```
+
+**5）本机网络注意**
+
+- runner 以 `NETWORK SERVICE` 身份运行，拉代码走系统级 git 配置。这台机器已执行：
+
+  ```powershell
+  git config --system http.proxy  http://127.0.0.1:7897
+  git config --system https.proxy http://127.0.0.1:7897
+  ```
+
+  如果 Clash 端口变了，改这两项即可，否则 `actions/checkout` 会连接超时。
+- 工作流不再使用 `actions/setup-python`（自托管 runner 上会联网下载 Python，慢且易失败），直接使用本机 `python`。
+- 电脑 08:55 必须开机；关机则当天定时任务不会执行。
 
 ## 目录结构
 
