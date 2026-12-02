@@ -351,6 +351,19 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .settings-grid .span-2 { grid-column: span 2; }
 .locate-row { display: flex; align-items: center; gap: 10px; margin: 2px 0 12px; flex-wrap: wrap; }
 .locate-row .hint { margin: 0; }
+.locate-row input {
+  flex: 1;
+  min-width: 240px;
+  background: #0b0e14;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.locate-row input:focus { border-color: rgba(226, 58, 63, 0.6); box-shadow: 0 0 0 3px rgba(226, 58, 63, 0.14); }
 .section-title { margin: 18px 0 12px; font-size: 13px; color: #cfd5df; border-top: 1px solid var(--border); padding-top: 16px; }
 
 .switch-row { display: flex; gap: 26px; margin-top: 4px; }

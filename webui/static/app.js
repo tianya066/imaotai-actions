@@ -101,6 +101,76 @@ function wgs84ToGcj02(lat, lng) {
   return [lat + dLat, lng + dLng];
 }
 
+function gcj02ToWgs84(lat, lng) {
+  const [gcjLat, gcjLng] = wgs84ToGcj02(lat, lng);
+  return [lat * 2 - gcjLat, lng * 2 - gcjLng];
+}
+
+function parseCoordinate(text) {
+  const match = text.match(/(-?\d{1,3}(?:\.\d+)?)\s*[,，]\s*(-?\d{1,3}(?:\.\d+)?)/);
+  if (!match) return null;
+  const first = Number(match[1]);
+  const second = Number(match[2]);
+  const lat = Math.abs(first) > 90 ? second : first;
+  const lng = Math.abs(first) > 90 ? first : second;
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return { lat, lng };
+}
+
+function fillGeoFields(prefix, lat, lng, province, city) {
+  document.getElementById(`${prefix}Lat`).value = Number(lat).toFixed(6);
+  document.getElementById(`${prefix}Lng`).value = Number(lng).toFixed(6);
+  if (province) document.getElementById(`${prefix}Province`).value = province;
+  if (city) document.getElementById(`${prefix}City`).value = city;
+}
+
+function pickOnAmap(hint) {
+  hint.textContent = "在高德拾取器点选门店位置，复制「经度,纬度」粘贴到左侧输入框，再点「解析地址」";
+  window.open("https://lbs.amap.com/tools/picker", "_blank", "noopener");
+}
+
+async function geocodeAddress(prefix) {
+  const isAdd = prefix === "add";
+  const input = document.getElementById(isAdd ? "addrAdd" : "addrSet");
+  const button = document.getElementById(isAdd ? "btnGeocodeAdd" : "btnGeocodeSettings");
+  const hint = document.getElementById(isAdd ? "locateHintAdd" : "locateHintSettings");
+  const text = input.value.trim();
+  if (!text) {
+    toast("请先输入地址或坐标", "err");
+    return;
+  }
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = "解析中…";
+  try {
+    const coordinate = parseCoordinate(text);
+    if (coordinate) {
+      fillGeoFields(prefix, coordinate.lat, coordinate.lng);
+      const [wLat, wLng] = gcj02ToWgs84(coordinate.lat, coordinate.lng);
+      try {
+        const geo = await api(`/api/geo/reverse?lat=${wLat}&lng=${wLng}`);
+        if (geo.province) document.getElementById(`${prefix}Province`).value = geo.province;
+        if (geo.city) document.getElementById(`${prefix}City`).value = geo.city;
+        hint.textContent = `坐标已填入：${geo.province || ""} ${geo.city || ""}（GCJ-02，可微调）`;
+      } catch {
+        hint.textContent = "坐标已填入（GCJ-02），行政区解析失败，请手动选择";
+      }
+      toast("坐标已填入");
+    } else {
+      const geo = await api(`/api/geo/search?q=${encodeURIComponent(text)}`);
+      fillGeoFields(prefix, geo.lat, geo.lng, geo.province, geo.city);
+      hint.textContent = `已定位：${geo.label || text}（${geo.source === "amap" ? "高德" : "OpenStreetMap"}，GCJ-02）`;
+      toast("地址解析成功");
+    }
+  } catch (error) {
+    hint.textContent = `解析失败：${error.message}`;
+    toast(`解析失败：${error.message}`, "err");
+  } finally {
+    button.disabled = false;
+    button.textContent = original;
+  }
+}
+
 function getPosition() {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) {
@@ -123,6 +193,7 @@ async function autoLocate(prefix, button, hint) {
   try {
     const position = await getPosition();
     const [lat, lng] = wgs84ToGcj02(position.coords.latitude, position.coords.longitude);
+    const accuracy = Math.round(position.coords.accuracy || 0);
     document.getElementById(`${prefix}Lat`).value = lat.toFixed(6);
     document.getElementById(`${prefix}Lng`).value = lng.toFixed(6);
     hint.textContent = "已获取坐标，正在解析省/市…";
@@ -130,7 +201,10 @@ async function autoLocate(prefix, button, hint) {
       const geo = await api(`/api/geo/reverse?lat=${lat}&lng=${lng}`);
       if (geo.province) document.getElementById(`${prefix}Province`).value = geo.province;
       if (geo.city) document.getElementById(`${prefix}City`).value = geo.city;
-      hint.textContent = `已填充：${geo.province || ""} ${geo.city || ""}（GCJ-02，可微调）`;
+      hint.textContent = `已填充：${geo.province || ""} ${geo.city || ""}（GCJ-02，精度约 ${accuracy} 米）`;
+      if (accuracy > 1000) {
+        hint.textContent += "，精度较低，建议改用「地址解析」或「高德拾取」";
+      }
     } catch {
       hint.textContent = "坐标已填充，但省/市解析失败，请手动选择";
     }
@@ -212,6 +286,7 @@ function renderSettings(settings) {
   $("#setTgChat").placeholder = notify.telegram ? "已配置（留空保持不变）" : "";
   $("#setBark").placeholder = notify.bark ? "已配置（留空保持不变）" : "https://api.day.app/xxx";
   $("#setWebhook").placeholder = notify.webhook ? "已配置（留空保持不变）" : "";
+  $("#setAmapKey").placeholder = settings.amap_key_set ? "已配置（留空保持不变）" : "粘贴高德 Web 服务 Key";
 }
 
 async function refresh() {
@@ -416,6 +491,7 @@ async function saveSettings() {
     telegram_chat: $("#setTgChat").value,
     bark: $("#setBark").value,
     webhook: $("#setWebhook").value,
+    amap_key: $("#setAmapKey").value,
   };
   for (const [key, value] of Object.entries(secrets)) {
     if (value.trim()) payload[key] = value.trim();
@@ -489,6 +565,10 @@ function bind() {
   $("#btnLocateSettings").addEventListener("click", () =>
     autoLocate("set", $("#btnLocateSettings"), $("#locateHintSettings"))
   );
+  $("#btnPickAdd").addEventListener("click", () => pickOnAmap($("#locateHintAdd")));
+  $("#btnPickSettings").addEventListener("click", () => pickOnAmap($("#locateHintSettings")));
+  $("#btnGeocodeAdd").addEventListener("click", () => geocodeAddress("add"));
+  $("#btnGeocodeSettings").addEventListener("click", () => geocodeAddress("set"));
   $("#btnVerify").addEventListener("click", verifyLogin);
   $("#btnImportJson").addEventListener("click", importJson);
   $("#btnSaveSettings").addEventListener("click", saveSettings);

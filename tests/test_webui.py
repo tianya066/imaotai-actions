@@ -117,6 +117,32 @@ def test_geo_reverse_invalid_coordinates(client):
     assert response.status_code == 400
 
 
+class FakeSearchResponse:
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self) -> list:
+        return [
+            {
+                "lat": "30.6558",
+                "lon": "104.0810",
+                "display_name": "成都太古里, 锦江区, 成都市, 四川省",
+                "address": {"state": "四川省", "city": "成都市"},
+            }
+        ]
+
+
+def test_geo_search_osm(client, monkeypatch):
+    monkeypatch.setattr(server, "amap_key", lambda: "")
+    monkeypatch.setattr(server.requests, "get", lambda *args, **kwargs: FakeSearchResponse())
+    response = client.get("/api/geo/search?q=太古里", headers={"X-IMAOTAI-UI": "1"})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["city"] == "成都市"
+    assert data["source"] == "openstreetmap"
+    assert data["coord"] == "gcj02"
+
+
 def test_job_manager_runs_subprocess(tmp_path):
     manager = JobManager()
     job = manager.start("echo", [sys.executable, "-c", "print('hello-job')"])

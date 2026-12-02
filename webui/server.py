@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from contextlib import suppress
 from typing import Any
 
 import requests
@@ -16,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from imaotai.client import ApiError, MoutaiClient
 from imaotai.constants import DEFAULT_MT_VERSION
 from imaotai.crypto import jwt_expiry
+from imaotai.geo import wgs84_to_gcj02
 from imaotai.paths import resource_path
 from webui.jobs import JobManager
 from webui.store import (
@@ -112,6 +114,7 @@ def settings_view() -> dict[str, Any]:
         "enable_rewards": env.get("IMAOTAI_ENABLE_REWARDS") or "true",
         "enable_travel": env.get("IMAOTAI_ENABLE_TRAVEL") or "true",
         "proxy": env.get("IMAOTAI_PROXY") or "",
+        "amap_key_set": bool(env.get("IMAOTAI_AMAP_KEY")),
         "notify": {
             "sckey": bool(env.get("SCKEY")),
             "pushplus": bool(env.get("PUSH_PLUS_TOKEN")),
@@ -120,6 +123,12 @@ def settings_view() -> dict[str, Any]:
             "webhook": bool(env.get("WEBHOOK_URL")),
         },
     }
+
+
+def amap_key() -> str:
+    import os
+
+    return (read_env().get("IMAOTAI_AMAP_KEY") or os.getenv("IMAOTAI_AMAP_KEY", "")).strip()
 
 
 @app.get("/")
@@ -147,6 +156,37 @@ async def geo_reverse(lat: float, lng: float) -> dict[str, Any]:
     """WGS-84 坐标反查省/市（中文），优先 BigDataCloud，失败回退 Nominatim。"""
     if not (-90 <= lat <= 90 and -180 <= lng <= 180):
         raise HTTPException(status_code=400, detail="坐标不合法")
+
+    key = amap_key()
+    if key:
+        gcj_lat, gcj_lng = wgs84_to_gcj02(lat, lng)
+
+        def query_amap() -> dict[str, Any]:
+            response = requests.get(
+                "https://restapi.amap.com/v3/geocode/regeo",
+                params={"key": key, "location": f"{gcj_lng:.6f},{gcj_lat:.6f}"},
+                timeout=8,
+            )
+            response.raise_for_status()
+            data = response.json()
+            if data.get("status") != "1":
+                raise ValueError(data.get("info") or "amap error")
+            component = (data.get("regeocode") or {}).get("addressComponent") or {}
+            city = component.get("city")
+            if isinstance(city, list):
+                city = ""
+            return {
+                "province": str(component.get("province") or "").strip(),
+                "city": str(city or component.get("district") or "").strip(),
+                "source": "amap",
+            }
+
+        try:
+            result = await run_in_threadpool(query_amap)
+            if result["province"] or result["city"]:
+                return result
+        except (requests.RequestException, ValueError, KeyError):
+            pass
 
     def query_bigdata() -> dict[str, Any]:
         response = requests.get(
@@ -191,6 +231,99 @@ async def geo_reverse(lat: float, lng: float) -> dict[str, Any]:
         "source": "none",
         "detail": f"反查失败：{last_error}" if last_error else "未找到行政区域",
     }
+
+
+@app.get("/api/geo/search", dependencies=[Depends(guard)])
+async def geo_search(q: str) -> dict[str, Any]:
+    """地址/地标 -> GCJ-02 坐标。优先高德（需 Key），否则 OpenStreetMap。"""
+    query = (q or "").strip()
+    if not query:
+        raise HTTPException(status_code=400, detail="请输入地址或地标")
+    key = amap_key()
+    if key:
+        def query_amap() -> dict[str, Any]:
+            response = requests.get(
+                "https://restapi.amap.com/v3/geocode/geo",
+                params={"key": key, "address": query},
+                timeout=8,
+            )
+            response.raise_for_status()
+            data = response.json()
+            if data.get("status") != "1":
+                raise ValueError(data.get("info") or "amap error")
+            geocodes = data.get("geocodes") or []
+            if not geocodes:
+                raise ValueError("no result")
+            first = geocodes[0]
+            lng_text, lat_text = str(first.get("location") or ",").split(",", 1)
+            city = first.get("city")
+            if isinstance(city, list):
+                city = ""
+            return {
+                "lat": float(lat_text),
+                "lng": float(lng_text),
+                "province": str(first.get("province") or "").strip(),
+                "city": str(city or "").strip(),
+                "label": str(first.get("formatted_address") or query),
+                "source": "amap",
+                "coord": "gcj02",
+            }
+
+        try:
+            return await run_in_threadpool(query_amap)
+        except (requests.RequestException, ValueError, KeyError):
+            pass
+
+    def query_osm() -> dict[str, Any]:
+        response = requests.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={
+                "format": "jsonv2",
+                "q": query,
+                "countrycodes": "cn",
+                "limit": 1,
+                "addressdetails": 1,
+                "accept-language": "zh-CN",
+            },
+            headers={"User-Agent": "imaotai-console/1.0"},
+            timeout=10,
+        )
+        response.raise_for_status()
+        results = response.json() or []
+        if not results:
+            raise ValueError("no result")
+        first = results[0]
+        wgs_lat = float(first["lat"])
+        wgs_lng = float(first["lon"])
+        lat, lng = wgs84_to_gcj02(wgs_lat, wgs_lng)
+        address = first.get("address") or {}
+        province = str(address.get("state") or address.get("province") or "").strip()
+        city = str(address.get("city") or address.get("town") or address.get("county") or "").strip()
+        # Nominatim 的 city 有时返回区（如锦江区），用 BigDataCloud 补成地级市
+        with suppress(Exception):
+            detail = requests.get(
+                "https://api.bigdatacloud.net/data/reverse-geocode-client",
+                params={"latitude": wgs_lat, "longitude": wgs_lng, "localityLanguage": "zh"},
+                timeout=8,
+            ).json()
+            if detail.get("principalSubdivision"):
+                province = str(detail["principalSubdivision"]).strip()
+            if detail.get("city"):
+                city = str(detail["city"]).strip()
+        return {
+            "lat": lat,
+            "lng": lng,
+            "province": province,
+            "city": city,
+            "label": str(first.get("display_name") or query),
+            "source": "openstreetmap",
+            "coord": "gcj02",
+        }
+
+    try:
+        return await run_in_threadpool(query_osm)
+    except (requests.RequestException, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail=f"没有找到该地址：{exc}") from exc
 
 
 @app.post("/api/accounts", dependencies=[Depends(guard)])
@@ -323,6 +456,7 @@ async def save_settings(payload: dict[str, Any]) -> dict[str, Any]:
         "enable_rewards": "IMAOTAI_ENABLE_REWARDS",
         "enable_travel": "IMAOTAI_ENABLE_TRAVEL",
         "proxy": "IMAOTAI_PROXY",
+        "amap_key": "IMAOTAI_AMAP_KEY",
         "sckey": "SCKEY",
         "pushplus": "PUSH_PLUS_TOKEN",
         "telegram_token": "TELEGRAM_BOT_TOKEN",

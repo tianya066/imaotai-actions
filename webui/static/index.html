@@ -109,8 +109,13 @@
           </label>
         </div>
         <div class="locate-row">
-          <button type="button" class="ghost" id="btnLocateAdd">📍 自动获取当前位置</button>
-          <span class="hint" id="locateHintAdd">请求浏览器定位权限，自动填充省/市/经纬度</span>
+          <button type="button" class="ghost" id="btnLocateAdd">📍 浏览器定位</button>
+          <button type="button" class="ghost" id="btnPickAdd">🗺 高德拾取</button>
+          <span class="hint" id="locateHintAdd">浏览器定位可能只有城市级精度，建议用地址解析</span>
+        </div>
+        <div class="locate-row">
+          <input id="addrAdd" placeholder="输入小区/写字楼/路名，或粘贴高德坐标 104.069210,30.664284" />
+          <button type="button" class="ghost" id="btnGeocodeAdd">解析地址</button>
         </div>
         <div class="grid-4">
           <label class="field"><span>省份</span><input id="addProvince" placeholder="四川省" /></label>
@@ -155,10 +160,16 @@
         <label class="field"><span>纬度</span><input id="setLat" /></label>
         <label class="field"><span>经度</span><input id="setLng" /></label>
         <label class="field span-2"><span>代理（可选，http:// 或 socks5h://）</span><input id="setProxy" placeholder="留空=直连" /></label>
+        <label class="field span-2"><span>高德 Web 服务 Key（可选，免费申请，地址解析更准）</span><input id="setAmapKey" placeholder="已配置（留空保持不变）" /></label>
       </div>
       <div class="locate-row">
-        <button type="button" class="ghost" id="btnLocateSettings">📍 自动获取当前位置</button>
+        <button type="button" class="ghost" id="btnLocateSettings">📍 浏览器定位</button>
+        <button type="button" class="ghost" id="btnPickSettings">🗺 高德拾取</button>
         <span class="hint" id="locateHintSettings">按当前位置填充省/市/经纬度（已转换为高德 GCJ-02）</span>
+      </div>
+      <div class="locate-row">
+        <input id="addrSet" placeholder="输入小区/写字楼/路名，或粘贴高德坐标 104.069210,30.664284" />
+        <button type="button" class="ghost" id="btnGeocodeSettings">解析地址</button>
       </div>
 
       <div class="switch-row">
