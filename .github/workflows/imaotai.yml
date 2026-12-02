@@ -37,11 +37,13 @@ permissions:
 
 jobs:
   run:
-    runs-on: ubuntu-latest
+    # 使用本机自注册 runner：i茅台 app/h5 域名会拒绝 GitHub 云机房 IP（429）
+    runs-on: [self-hosted, Windows, X64, imaotai]
     timeout-minutes: 40
     env:
       TZ: Asia/Shanghai
       PYTHONUNBUFFERED: "1"
+      PYTHONIOENCODING: "utf-8"
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -56,6 +58,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: 执行
+        shell: bash
         env:
           IMAOTAI_ACCOUNTS: ${{ secrets.IMAOTAI_ACCOUNTS }}
           IMAOTAI_MT_VERSION: ${{ secrets.IMAOTAI_MT_VERSION }}
@@ -68,6 +71,7 @@ jobs:
           IMAOTAI_SHOP_MODE: ${{ vars.IMAOTAI_SHOP_MODE }}
           IMAOTAI_ENABLE_REWARDS: ${{ vars.IMAOTAI_ENABLE_REWARDS }}
           IMAOTAI_ENABLE_TRAVEL: ${{ vars.IMAOTAI_ENABLE_TRAVEL }}
+          IMAOTAI_PROXY: ${{ secrets.IMAOTAI_PROXY }}
           SCKEY: ${{ secrets.SCKEY }}
           PUSH_PLUS_TOKEN: ${{ secrets.PUSH_PLUS_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

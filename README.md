@@ -117,6 +117,21 @@ python -m imaotai.login --mobile 13800000000
 
 也可以手动触发并选择 `mode`：`all` / `reserve` / `rewards` / `travel` / `special` / `query` / `check`。
 
+> **Runner 说明**：i茅台 `app.moutai519.com.cn` / `h5.moutai519.com.cn` 对 GitHub 云机房出口 IP 返回
+> `HTTP 429`，因此本仓库默认使用标签为 `self-hosted, Windows, X64, imaotai` 的本地 runner。
+> 在本机以管理员权限安装一次 runner 服务后，定时任务会使用本机网络执行：
+>
+> ```powershell
+> gh api -X POST repos/tianya066/imaotai-actions/actions/runners/registration-token --jq .token
+> # 下载 actions-runner-win-x64 并解压到 D:\actions-runner，之后：
+> .\config.cmd --unattended --url https://github.com/tianya066/imaotai-actions `
+>   --token <TOKEN> --name imaotai-local `
+>   --labels self-hosted,Windows,X64,imaotai --work D:\My_toolbox\imaotai\runner-work --runasservice
+> ```
+>
+> 如果改用 GitHub 云 runner，需要在 Secrets 配置 `IMAOTAI_PROXY`（支持 `http://` / `socks5h://`），
+> 指向能访问 i茅台的大陆出口代理；否则接口会返回 429。
+
 ## 账号字段说明
 
 | 字段 | 必填 | 说明 |
