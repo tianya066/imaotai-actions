@@ -99,9 +99,9 @@ def build() -> Path:
     shutil.copytree(app_dir, package_dir)
 
     shutil.copy2(ROOT / "config.example.json", package_dir / "config.example.json")
-    (package_dir / "使用说明.txt").write_text(GUIDE, encoding="utf-8")
+    (package_dir / "README.txt").write_text(GUIDE, encoding="utf-8")
     if platform.system() == "Windows":
-        (package_dir / "启动控制台.bat").write_text(
+        (package_dir / "start_console.bat").write_text(
             '@echo off\r\nchcp 65001 >nul\r\ncd /d "%~dp0"\r\nimaotai-console.exe\r\npause\r\n',
             encoding="utf-8",
         )

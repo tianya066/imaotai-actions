@@ -168,7 +168,7 @@ python -m webui
 
 | 平台 | 文件 | 启动方式 |
 | --- | --- | --- |
-| Windows x64 | `imaotai-lazy-windows-x64.zip` | 解压后双击 `imaotai-console.exe` 或 `启动控制台.bat` |
+| Windows x64 | `imaotai-lazy-windows-x64.zip` | 解压后双击 `imaotai-console.exe` 或 `start_console.bat` |
 | Linux x64 | `imaotai-lazy-linux-x64.zip` | `chmod +x imaotai-console start.sh && ./start.sh` |
 | macOS Apple Silicon | `imaotai-lazy-macos-arm64.zip` | 右键 `imaotai-console` → 打开（首次绕过 Gatekeeper） |
 | macOS Intel | `imaotai-lazy-macos-x64.zip` | 同上 |
@@ -179,10 +179,10 @@ python -m webui
 imaotai-lazy-<平台>/
 ├── imaotai-console(.exe)   # 双击 = Web 控制台；带 --mode = 命令行
 ├── _internal/              # 内置 Python 与依赖
-├── 启动控制台.bat           # Windows 一键启动
+├── start_console.bat           # Windows 一键启动
 ├── start.sh                # Linux/macOS 一键启动
 ├── config.example.json     # 配置示例
-└── 使用说明.txt
+└── README.txt
 ```
 
 命令行/定时任务同样可用这个可执行文件：
