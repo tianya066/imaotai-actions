@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>i茅台 · 控制台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c8102e'/%3E%3Ctext x='32' y='45' font-size='38' text-anchor='middle' fill='white' font-family='sans-serif'%3Ei%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
@@ -54,7 +55,7 @@
         </div>
 
         <div class="mode-grid" id="modeGrid">
-          <button class="mode" data-mode="check"><b>检查</b><span>验证 Token</span></button>
+          <button class="mode" data-mode="check"><b>检查</b><span>验证登录状态</span></button>
           <button class="mode" data-mode="query"><b>查结果</b><span>申购记录</span></button>
           <button class="mode" data-mode="rewards"><b>领奖励</b><span>耐力/小茅运</span></button>
           <button class="mode" data-mode="travel"><b>旅行</b><span>小茅运旅行</span></button>
@@ -101,9 +102,9 @@
           <label class="field"><span>备注名</span><input id="addLabel" placeholder="主账号" /></label>
           <label class="field"><span>选店模式</span>
             <select id="addShopMode">
-              <option value="SMART">SMART · 有货最近</option>
-              <option value="NEAREST">NEAREST · 最近</option>
-              <option value="INVENTORY">INVENTORY · 库存最多</option>
+              <option value="SMART">智能选店（有货优先，最近为主）</option>
+              <option value="NEAREST">最近门店</option>
+              <option value="INVENTORY">库存最多</option>
             </select>
           </label>
         </div>
@@ -139,9 +140,9 @@
         <label class="field"><span>预约开始时间</span><input id="setReserveTime" type="time" /></label>
         <label class="field"><span>默认选店模式</span>
           <select id="setShopMode">
-            <option value="SMART">SMART</option>
-            <option value="NEAREST">NEAREST</option>
-            <option value="INVENTORY">INVENTORY</option>
+            <option value="SMART">智能选店（有货优先，最近为主）</option>
+            <option value="NEAREST">最近门店</option>
+            <option value="INVENTORY">库存最多</option>
           </select>
         </label>
         <label class="field span-2"><span>默认商品 ID（逗号分隔，留空=当日全部）</span><input id="setProducts" placeholder="10941,10056" /></label>

@@ -13,7 +13,7 @@ APK 侧核对记录见 [docs/apk-analysis.md](docs/apk-analysis.md)：本地包 
 
 - 每日 9:00 自动预约，脚本内部等待到点，规避 GitHub Actions 定时任务延迟
 - 多账号支持，账号配置 JSON 化
-- 门店智能选择：`SMART`（有货最近） / `NEAREST`（最近） / `INVENTORY`（出货量最大）
+- 门店智能选择：智能选店（有货优先、最近为主） / 最近门店 / 库存最多
 - 门店不可预约时自动换店重试
 - 按业务码判断结果（`2000` 成功、`4820` 版本受限），不只看 HTTP 200
 - 自动领取耐力值、累计申购 7/14/21/28 天小茅运奖励、7 日连续申购奖励
@@ -216,7 +216,7 @@ python packaging/build.py
 | `province` / `city` | `shop_id=AUTO` 时必填 | 省份/城市全称 |
 | `lat` / `lng` | `shop_id=AUTO` 且模式为 `SMART`/`NEAREST` 时必填 | 纬度/经度 |
 | `shop_id` | ❌ | 固定门店 ID；`AUTO` 自动选店 |
-| `shop_mode` | ❌ | `SMART` / `NEAREST` / `INVENTORY` |
+| `shop_mode` | ❌ | `SMART` 智能选店 / `NEAREST` 最近门店 / `INVENTORY` 库存最多 |
 | `product_ids` | ❌ | 商品 ID 数组；空则预约当日场次全部商品 |
 | `mt_r` / `mt_sn` | ❌ | 查询结果接口的额外请求头 |
 | `extra_headers` | ❌ | 自定义请求头对象 |

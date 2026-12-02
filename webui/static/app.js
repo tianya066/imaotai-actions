@@ -50,10 +50,20 @@ function closeModal(id) {
 }
 
 function tokenBadge(days) {
-  if (days === null || days === undefined) return `<span class="chip">Token 未知</span>`;
-  if (days <= 0) return `<span class="chip bad">Token 已过期</span>`;
-  if (days <= 3) return `<span class="chip warn">Token ${days} 天</span>`;
-  return `<span class="chip good">Token ${days} 天</span>`;
+  if (days === null || days === undefined) return `<span class="chip">登录状态未知</span>`;
+  if (days <= 0) return `<span class="chip bad">登录已过期</span>`;
+  if (days <= 3) return `<span class="chip warn">登录剩余 ${days} 天</span>`;
+  return `<span class="chip good">登录剩余 ${days} 天</span>`;
+}
+
+const SHOP_MODE_LABELS = {
+  SMART: "智能选店",
+  NEAREST: "最近门店",
+  INVENTORY: "库存最多",
+};
+
+function shopModeLabel(mode) {
+  return SHOP_MODE_LABELS[mode] || mode || "智能选店";
 }
 
 function renderAccounts() {
@@ -81,14 +91,15 @@ function renderAccounts() {
             ${tokenBadge(account.token_days)}
           </div>
           <div class="ac-phone">${esc(account.mobile_masked)}</div>
-          <div class="ac-meta">${esc(meta)} · ${esc(account.shop_mode)}</div>
+          <div class="ac-meta">${esc(meta)}</div>
           <div class="ac-chips">
             <span class="chip">v${esc(account.mt_version)}</span>
             <span class="chip">${esc(products)}</span>
+            <span class="chip">${esc(shopModeLabel(account.shop_mode))}</span>
             ${account.has_mt_r ? '<span class="chip">MT-R</span>' : ""}
           </div>
           <div class="ac-foot">
-            <span class="hint" style="margin:0">UID ${esc(account.user_id || "-")}</span>
+            <span class="hint" style="margin:0">用户ID ${esc(account.user_id || "-")}</span>
             <div class="ac-actions">
               <button data-act="edit" data-id="${esc(account.id)}">编辑</button>
               <button data-act="del" data-id="${esc(account.id)}" class="danger">删除</button>
