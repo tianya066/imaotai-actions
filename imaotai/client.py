@@ -427,13 +427,25 @@ class MoutaiClient:
         )
 
     def query_results(self) -> list[dict[str, Any]]:
-        data = self._request(
-            "GET",
-            f"{BASE_APP}/xhr/front/mall/reservation/list/pageOne/queryV2",
-            headers=self._app_headers(),
-        )
-        self._ensure_ok(data, "查询申购结果")
-        return (data.get("data") or {}).get("reservationItemVOS", []) or []
+        # app 域名在 GitHub Actions 等云机房 IP 上常被 WAF 返回 429；
+        # H5 域名使用 MT-Token-Wap Cookie，可作为无感回退。
+        candidates = [
+            (f"{BASE_H5}/xhr/front/mall/reservation/list/pageOne/queryV2", self._game_headers()),
+            (f"{BASE_APP}/xhr/front/mall/reservation/list/pageOne/queryV2", self._app_headers()),
+        ]
+        last_error: ApiError | None = None
+        for url, headers in candidates:
+            try:
+                data = self._request("GET", url, headers=headers)
+                self._ensure_ok(data, "查询申购结果")
+                return (data.get("data") or {}).get("reservationItemVOS", []) or []
+            except ApiError as exc:
+                last_error = exc
+                if exc.code not in (401, 403, 429, 4011):
+                    raise
+        if last_error is not None:
+            raise last_error
+        return []
 
     def userinfo(self) -> dict[str, Any]:
         data = self._request(
