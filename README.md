@@ -146,6 +146,10 @@ python -m webui
 
 ![Web 控制台](docs/screenshots/webui.png)
 
+一键定位（自动填省/市/经纬度，WGS-84 已转 GCJ-02）：
+
+![一键定位](docs/screenshots/webui-locate.png)
+
 功能：
 
 | 模块 | 说明 |
