@@ -66,6 +66,87 @@ function shopModeLabel(mode) {
   return SHOP_MODE_LABELS[mode] || mode || "智能选店";
 }
 
+function outOfChina(lat, lng) {
+  return lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271;
+}
+
+function transformLat(x, y) {
+  let ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+  ret += ((20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0) / 3.0;
+  ret += ((20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin((y / 3.0) * Math.PI)) * 2.0) / 3.0;
+  ret += ((160.0 * Math.sin((y / 12.0) * Math.PI) + 320 * Math.sin((y * Math.PI) / 30.0)) * 2.0) / 3.0;
+  return ret;
+}
+
+function transformLng(x, y) {
+  let ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+  ret += ((20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0) / 3.0;
+  ret += ((20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin((x / 3.0) * Math.PI)) * 2.0) / 3.0;
+  ret += ((150.0 * Math.sin((x / 12.0) * Math.PI) + 300.0 * Math.sin((x / 30.0) * Math.PI)) * 2.0) / 3.0;
+  return ret;
+}
+
+function wgs84ToGcj02(lat, lng) {
+  if (outOfChina(lat, lng)) return [lat, lng];
+  const a = 6378245.0;
+  const ee = 0.00669342162296594323;
+  let dLat = transformLat(lng - 105.0, lat - 35.0);
+  let dLng = transformLng(lng - 105.0, lat - 35.0);
+  const radLat = (lat / 180.0) * Math.PI;
+  let magic = Math.sin(radLat);
+  magic = 1 - ee * magic * magic;
+  const sqrtMagic = Math.sqrt(magic);
+  dLat = (dLat * 180.0) / (((a * (1 - ee)) / (magic * sqrtMagic)) * Math.PI);
+  dLng = (dLng * 180.0) / ((a / sqrtMagic) * Math.cos(radLat) * Math.PI);
+  return [lat + dLat, lng + dLng];
+}
+
+function getPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error("当前浏览器不支持定位"));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(resolve, reject, {
+      enableHighAccuracy: true,
+      timeout: 15000,
+      maximumAge: 0,
+    });
+  });
+}
+
+async function autoLocate(prefix, button, hint) {
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = "定位中…";
+  hint.textContent = "正在请求浏览器定位权限…";
+  try {
+    const position = await getPosition();
+    const [lat, lng] = wgs84ToGcj02(position.coords.latitude, position.coords.longitude);
+    document.getElementById(`${prefix}Lat`).value = lat.toFixed(6);
+    document.getElementById(`${prefix}Lng`).value = lng.toFixed(6);
+    hint.textContent = "已获取坐标，正在解析省/市…";
+    try {
+      const geo = await api(`/api/geo/reverse?lat=${lat}&lng=${lng}`);
+      if (geo.province) document.getElementById(`${prefix}Province`).value = geo.province;
+      if (geo.city) document.getElementById(`${prefix}City`).value = geo.city;
+      hint.textContent = `已填充：${geo.province || ""} ${geo.city || ""}（GCJ-02，可微调）`;
+    } catch {
+      hint.textContent = "坐标已填充，但省/市解析失败，请手动选择";
+    }
+    toast("已获取当前位置");
+  } catch (error) {
+    const message = error && error.code === 1
+      ? "定位权限被拒绝，请在浏览器地址栏允许定位"
+      : `定位失败：${error.message || "请检查系统定位服务"}`;
+    hint.textContent = message;
+    toast(message, "err");
+  } finally {
+    button.disabled = false;
+    button.textContent = original;
+  }
+}
+
 function renderAccounts() {
   const accounts = state.data?.accounts || [];
   const list = $("#accountList");
@@ -402,6 +483,12 @@ function bind() {
   });
 
   $("#btnSendCode").addEventListener("click", sendCode);
+  $("#btnLocateAdd").addEventListener("click", () =>
+    autoLocate("add", $("#btnLocateAdd"), $("#locateHintAdd"))
+  );
+  $("#btnLocateSettings").addEventListener("click", () =>
+    autoLocate("set", $("#btnLocateSettings"), $("#locateHintSettings"))
+  );
   $("#btnVerify").addEventListener("click", verifyLogin);
   $("#btnImportJson").addEventListener("click", importJson);
   $("#btnSaveSettings").addEventListener("click", saveSettings);

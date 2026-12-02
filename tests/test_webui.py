@@ -96,6 +96,27 @@ def test_settings_roundtrip(client):
     assert store.ENV_FILE.read_text(encoding="utf-8").count("SCKEY=SCT123") == 1
 
 
+class FakeGeoResponse:
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self) -> dict:
+        return {"principalSubdivision": "四川省", "city": "成都市"}
+
+
+def test_geo_reverse(client, monkeypatch):
+    monkeypatch.setattr(server.requests, "get", lambda *args, **kwargs: FakeGeoResponse())
+    response = client.get("/api/geo/reverse?lat=30.6&lng=104.0", headers={"X-IMAOTAI-UI": "1"})
+    assert response.status_code == 200
+    assert response.json()["province"] == "四川省"
+    assert response.json()["city"] == "成都市"
+
+
+def test_geo_reverse_invalid_coordinates(client):
+    response = client.get("/api/geo/reverse?lat=999&lng=0", headers={"X-IMAOTAI-UI": "1"})
+    assert response.status_code == 400
+
+
 def test_job_manager_runs_subprocess(tmp_path):
     manager = JobManager()
     job = manager.start("echo", [sys.executable, "-c", "print('hello-job')"])

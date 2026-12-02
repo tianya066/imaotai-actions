@@ -108,6 +108,10 @@
             </select>
           </label>
         </div>
+        <div class="locate-row">
+          <button type="button" class="ghost" id="btnLocateAdd">📍 自动获取当前位置</button>
+          <span class="hint" id="locateHintAdd">请求浏览器定位权限，自动填充省/市/经纬度</span>
+        </div>
         <div class="grid-4">
           <label class="field"><span>省份</span><input id="addProvince" placeholder="四川省" /></label>
           <label class="field"><span>城市</span><input id="addCity" placeholder="成都市" /></label>
@@ -151,6 +155,10 @@
         <label class="field"><span>纬度</span><input id="setLat" /></label>
         <label class="field"><span>经度</span><input id="setLng" /></label>
         <label class="field span-2"><span>代理（可选，http:// 或 socks5h://）</span><input id="setProxy" placeholder="留空=直连" /></label>
+      </div>
+      <div class="locate-row">
+        <button type="button" class="ghost" id="btnLocateSettings">📍 自动获取当前位置</button>
+        <span class="hint" id="locateHintSettings">按当前位置填充省/市/经纬度（已转换为高德 GCJ-02）</span>
       </div>
 
       <div class="switch-row">

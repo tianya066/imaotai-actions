@@ -349,6 +349,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
 .settings-grid .span-2 { grid-column: span 2; }
+.locate-row { display: flex; align-items: center; gap: 10px; margin: 2px 0 12px; flex-wrap: wrap; }
+.locate-row .hint { margin: 0; }
 .section-title { margin: 18px 0 12px; font-size: 13px; color: #cfd5df; border-top: 1px solid var(--border); padding-top: 16px; }
 
 .switch-row { display: flex; gap: 26px; margin-top: 4px; }

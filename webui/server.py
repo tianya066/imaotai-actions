@@ -7,6 +7,7 @@ import time
 import uuid
 from typing import Any
 
+import requests
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -138,6 +139,57 @@ async def state() -> dict[str, Any]:
         "jobs": jobs.recent(),
         "active": jobs.active(),
         "schedule": {"reserve": "08:55", "query": "18:10", "timezone": "Asia/Shanghai"},
+    }
+
+
+@app.get("/api/geo/reverse", dependencies=[Depends(guard)])
+async def geo_reverse(lat: float, lng: float) -> dict[str, Any]:
+    """WGS-84 坐标反查省/市（中文），优先 BigDataCloud，失败回退 Nominatim。"""
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        raise HTTPException(status_code=400, detail="坐标不合法")
+
+    def query_bigdata() -> dict[str, Any]:
+        response = requests.get(
+            "https://api.bigdatacloud.net/data/reverse-geocode-client",
+            params={"latitude": lat, "longitude": lng, "localityLanguage": "zh"},
+            timeout=8,
+        )
+        response.raise_for_status()
+        data = response.json()
+        return {
+            "province": str(data.get("principalSubdivision") or "").strip(),
+            "city": str(data.get("city") or data.get("locality") or "").strip(),
+            "source": "bigdatacloud",
+        }
+
+    def query_osm() -> dict[str, Any]:
+        response = requests.get(
+            "https://nominatim.openstreetmap.org/reverse",
+            params={"format": "jsonv2", "lat": lat, "lon": lng, "accept-language": "zh-CN"},
+            headers={"User-Agent": "imaotai-console/1.0"},
+            timeout=8,
+        )
+        response.raise_for_status()
+        address = (response.json() or {}).get("address") or {}
+        return {
+            "province": str(address.get("state") or address.get("province") or "").strip(),
+            "city": str(address.get("city") or address.get("town") or address.get("county") or "").strip(),
+            "source": "openstreetmap",
+        }
+
+    last_error: Exception | None = None
+    for query in (query_bigdata, query_osm):
+        try:
+            result = await run_in_threadpool(query)
+            if result["province"] or result["city"]:
+                return result
+        except (requests.RequestException, ValueError, KeyError) as exc:
+            last_error = exc
+    return {
+        "province": "",
+        "city": "",
+        "source": "none",
+        "detail": f"反查失败：{last_error}" if last_error else "未找到行政区域",
     }
 
 
