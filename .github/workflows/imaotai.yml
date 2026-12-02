@@ -1,0 +1,86 @@
+name: i茅台自动预约
+
+on:
+  schedule:
+    # GitHub Actions 使用 UTC；以下为北京时间
+    # 08:55 启动，脚本内部等待到 09:00 开抢，规避 schedule 延迟
+    - cron: "55 0 * * *"
+    # 18:10 查询当日申购结果
+    - cron: "10 10 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "运行模式"
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - reserve
+          - rewards
+          - travel
+          - special
+          - query
+          - check
+      dry_run:
+        description: "只走流程不实际预约"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: imaotai-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      TZ: Asia/Shanghai
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 安装依赖
+        run: pip install -r requirements.txt
+
+      - name: 执行
+        env:
+          IMAOTAI_ACCOUNTS: ${{ secrets.IMAOTAI_ACCOUNTS }}
+          IMAOTAI_MT_VERSION: ${{ secrets.IMAOTAI_MT_VERSION }}
+          IMAOTAI_RESERVE_TIME: ${{ vars.IMAOTAI_RESERVE_TIME }}
+          IMAOTAI_PRODUCT_IDS: ${{ vars.IMAOTAI_PRODUCT_IDS }}
+          IMAOTAI_PROVINCE: ${{ vars.IMAOTAI_PROVINCE }}
+          IMAOTAI_CITY: ${{ vars.IMAOTAI_CITY }}
+          IMAOTAI_LAT: ${{ vars.IMAOTAI_LAT }}
+          IMAOTAI_LNG: ${{ vars.IMAOTAI_LNG }}
+          IMAOTAI_SHOP_MODE: ${{ vars.IMAOTAI_SHOP_MODE }}
+          IMAOTAI_ENABLE_REWARDS: ${{ vars.IMAOTAI_ENABLE_REWARDS }}
+          IMAOTAI_ENABLE_TRAVEL: ${{ vars.IMAOTAI_ENABLE_TRAVEL }}
+          SCKEY: ${{ secrets.SCKEY }}
+          PUSH_PLUS_TOKEN: ${{ secrets.PUSH_PLUS_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BARK_URL: ${{ secrets.BARK_URL }}
+          WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+        run: |
+          MODE="${{ github.event.inputs.mode || 'all' }}"
+          if [ "${{ github.event.schedule }}" = "10 10 * * *" ]; then
+            MODE="query"
+          fi
+          EXTRA=""
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            EXTRA="--dry-run"
+          fi
+          python -m imaotai --mode "$MODE" $EXTRA

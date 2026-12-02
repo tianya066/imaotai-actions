@@ -1,0 +1,20 @@
+{
+  "accounts": [
+    {
+      "label": "主账号",
+      "mobile": "13800000000",
+      "user_id": "10000001",
+      "device_id": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+      "token": "eyJhbGciOi...",
+      "cookie": "MT-Token-Wap=eyJhbGciOi...;MT-Device-ID-Wap=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx;",
+      "mt_version": "1.9.20",
+      "province": "贵州省",
+      "city": "贵阳市",
+      "lat": "26.598",
+      "lng": "106.707",
+      "shop_id": "AUTO",
+      "shop_mode": "SMART",
+      "product_ids": []
+    }
+  ]
+}
