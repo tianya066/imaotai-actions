@@ -104,6 +104,7 @@ class MoutaiClient:
             "MT-Device-ID": account.device_id,
             "MT-Bundle-ID": APP_BUNDLE_ID,
             "Content-Type": "application/json",
+            "MT-Request-ID": f"{int(time.time() * 1000)}{random.randint(1111111, 999999999)}",
             "userId": str(account.user_id),
         }
         if account.lat and account.lng:
@@ -125,10 +126,15 @@ class MoutaiClient:
             "MT-APP-Version": self.mt_version,
             "User-Agent": UA_IOS,
             "Cookie": f"MT-Token-Wap={account.normalized_cookie or account.token};MT-Device-ID-Wap={account.device_id};",
+            "MT-Request-ID": f"{int(time.time() * 1000)}{random.randint(1111111, 999999999)}",
         }
         if account.lat and account.lng:
             headers["MT-Lat"] = account.lat
             headers["MT-Lng"] = account.lng
+        if account.mt_r:
+            headers["MT-R"] = account.mt_r
+        if account.mt_sn:
+            headers["MT-SN"] = account.mt_sn
         headers.update(account.extra_headers)
         return headers
 
