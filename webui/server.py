@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import uuid
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 import requests
@@ -19,7 +20,9 @@ from imaotai.constants import DEFAULT_MT_VERSION
 from imaotai.crypto import jwt_expiry
 from imaotai.geo import wgs84_to_gcj02
 from imaotai.paths import resource_path
+from webui import autostart
 from webui.jobs import JobManager
+from webui.scheduler import Scheduler
 from webui.store import (
     delete_account,
     env_defaults,
@@ -31,12 +34,31 @@ from webui.store import (
 )
 
 STATIC_DIR = resource_path("webui", "static")
-app = FastAPI(title="i茅台控制台", docs_url=None, redoc_url=None)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    scheduler.start()
+    yield
+    scheduler.stop()
+
+
+app = FastAPI(title="i茅台控制台", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 jobs = JobManager()
 _pending_devices: dict[str, str] = {}
 _version_cache: dict[str, Any] = {"value": "", "ts": 0.0}
+
+
+def _schedule_trigger(mode: str) -> None:
+    try:
+        jobs.start_mode(mode)
+    except RuntimeError:
+        pass
+
+
+scheduler = Scheduler(_schedule_trigger)
 
 
 def guard(request: Request) -> None:
@@ -147,7 +169,13 @@ async def state() -> dict[str, Any]:
         "settings": settings_view(),
         "jobs": jobs.recent(),
         "active": jobs.active(),
-        "schedule": {"reserve": "08:55", "query": "18:10", "timezone": "Asia/Shanghai"},
+        "schedule": {
+            **scheduler.state(),
+            "timezone": "Asia/Shanghai",
+            "running": scheduler.running,
+            "autostart": autostart.is_enabled() if os.name == "nt" else False,
+            "autostart_supported": os.name == "nt",
+        },
     }
 
 
@@ -410,6 +438,25 @@ async def run_mode(payload: dict[str, Any]) -> dict[str, Any]:
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"ok": True, "job_id": job.id}
+
+
+@app.post("/api/schedule", dependencies=[Depends(guard)])
+async def save_schedule(payload: dict[str, Any]) -> dict[str, Any]:
+    if payload.get("clear_last"):
+        scheduler.clear_last()
+    state = scheduler.update(payload)
+    return {"ok": True, "schedule": {**state, "running": scheduler.running}}
+
+
+@app.post("/api/autostart", dependencies=[Depends(guard)])
+async def toggle_autostart(payload: dict[str, Any]) -> dict[str, Any]:
+    if os.name != "nt":
+        raise HTTPException(status_code=400, detail="当前系统请用 cron / systemd 配置自启")
+    want = bool(payload.get("enabled"))
+    ok, message = autostart.enable() if want else autostart.disable()
+    if not ok:
+        raise HTTPException(status_code=500, detail=message)
+    return {"ok": True, "enabled": want, "detail": message}
 
 
 @app.get("/api/jobs/{job_id}")

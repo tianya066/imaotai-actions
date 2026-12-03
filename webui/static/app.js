@@ -266,8 +266,18 @@ function renderAccounts() {
 }
 
 function renderSettings(settings) {
-  $("#schedReserve").textContent = state.data?.schedule?.reserve || "08:55";
-  $("#schedQuery").textContent = state.data?.schedule?.query || "18:10";
+  const schedule = state.data?.schedule || {};
+  $("#schedReserve").textContent = schedule.reserve || "08:55";
+  $("#schedQuery").textContent = schedule.query || "18:10";
+  $("#setScheduleEnabled").checked = schedule.enabled !== false;
+  $("#setScheduleReserve").value = schedule.reserve || "08:55";
+  $("#setScheduleQuery").value = schedule.query || "18:10";
+  const last = schedule.last || {};
+  $("#scheduleState").textContent = schedule.running
+    ? `已启用 · 上次预约 ${last.reserve || "无"} · 上次查询 ${last.query || "无"}`
+    : "调度线程未运行";
+  $("#setAutostart").checked = Boolean(schedule.autostart);
+  $("#autostartRow").style.display = schedule.autostart_supported ? "" : "none";
   if (!settings) return;
   $("#setReserveTime").value = settings.reserve_time || "09:00";
   $("#setShopMode").value = settings.shop_mode || "SMART";
@@ -483,6 +493,9 @@ async function saveSettings() {
     proxy: $("#setProxy").value,
     enable_rewards: $("#setRewards").checked ? "true" : "false",
     enable_travel: $("#setTravel").checked ? "true" : "false",
+    schedule_enabled: $("#setScheduleEnabled").checked,
+    schedule_reserve: $("#setScheduleReserve").value,
+    schedule_query: $("#setScheduleQuery").value,
   };
   const secrets = {
     sckey: $("#setSckey").value,
@@ -501,6 +514,22 @@ async function saveSettings() {
       method: "POST",
       body: JSON.stringify(payload),
     });
+    await api("/api/schedule", {
+      method: "POST",
+      body: JSON.stringify({
+        enabled: payload.schedule_enabled,
+        reserve: payload.schedule_reserve,
+        query: payload.schedule_query,
+      }),
+    });
+    const wanted = $("#setAutostart").checked;
+    const current = Boolean(state.data?.schedule?.autostart);
+    if (wanted !== current) {
+      await api("/api/autostart", {
+        method: "POST",
+        body: JSON.stringify({ enabled: wanted }),
+      });
+    }
     toast("设置已保存");
     closeModal("modalSettings");
     await refresh();

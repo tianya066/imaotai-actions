@@ -177,6 +177,20 @@
         <label class="switch"><input type="checkbox" id="setTravel" /><span></span>运行小茅运旅行</label>
       </div>
 
+      <h4 class="section-title">定时任务（控制台常驻时生效）</h4>
+      <div class="switch-row">
+        <label class="switch"><input type="checkbox" id="setScheduleEnabled" /><span></span>启用内置定时</label>
+        <span class="hint" id="scheduleState">—</span>
+      </div>
+      <div class="settings-grid" style="margin-top:12px">
+        <label class="field"><span>预约触发时间（执行 all）</span><input id="setScheduleReserve" type="time" /></label>
+        <label class="field"><span>结果查询时间（执行 query）</span><input id="setScheduleQuery" type="time" /></label>
+      </div>
+      <div class="switch-row" id="autostartRow">
+        <label class="switch"><input type="checkbox" id="setAutostart" /><span></span>开机自启控制台（Windows）</label>
+        <span class="hint" id="autostartHint">开启后登录 Windows 自动启动控制台，定时才会生效</span>
+      </div>
+
       <h4 class="section-title">消息推送</h4>
       <div class="settings-grid">
         <label class="field"><span>Server酱 SendKey</span><input id="setSckey" placeholder="SCT..." /></label>

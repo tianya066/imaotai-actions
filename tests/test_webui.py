@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from webui import server, store
 from webui.jobs import JobManager
+from webui.scheduler import Scheduler
 
 MOBILE = "1" + "3" * 10  # 11 位测试号码，避免写入真实手机号
 
@@ -153,3 +154,65 @@ def test_job_manager_runs_subprocess(tmp_path):
     snapshot = job.snapshot(0)
     assert snapshot["status"] == "success"
     assert any("hello-job" in line for line in snapshot["lines"])
+
+
+class _FakeClock:
+    value = "08:55"
+
+    @classmethod
+    def now(cls):
+        import datetime as dt
+
+        hour, minute = (int(part) for part in cls.value.split(":"))
+        return dt.datetime(2026, 12, 3, hour, minute, 10)
+
+
+def test_scheduler_triggers_once_per_day(tmp_path, monkeypatch):
+    import webui.scheduler as scheduler_module
+
+    monkeypatch.setattr(scheduler_module, "STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr(scheduler_module, "datetime", _FakeClock)
+
+    fired: list[str] = []
+    scheduler = Scheduler(fired.append)
+    scheduler.update({"enabled": True, "reserve": "08:55", "query": "18:10"})
+
+    _FakeClock.value = "08:55"
+    scheduler._tick()
+    scheduler._tick()
+    assert fired == ["all"]
+
+    _FakeClock.value = "18:10"
+    scheduler._tick()
+    assert fired == ["all", "query"]
+
+
+def test_scheduler_respects_disable(tmp_path, monkeypatch):
+    import webui.scheduler as scheduler_module
+
+    monkeypatch.setattr(scheduler_module, "STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr(scheduler_module, "datetime", _FakeClock)
+
+    fired: list[str] = []
+    scheduler = Scheduler(fired.append)
+    scheduler.update({"enabled": False, "reserve": "08:55"})
+
+    _FakeClock.value = "08:55"
+    scheduler._tick()
+    assert fired == []
+
+
+def test_schedule_api_roundtrip(client, monkeypatch, tmp_path):
+    import webui.scheduler as scheduler_module
+
+    monkeypatch.setattr(scheduler_module, "STATE_FILE", tmp_path / "state.json")
+    response = client.post(
+        "/api/schedule",
+        json={"enabled": True, "reserve": "08:50", "query": "18:20"},
+        headers={"X-IMAOTAI-UI": "1"},
+    )
+    assert response.status_code == 200
+    data = response.json()["schedule"]
+    assert data["reserve"] == "08:50"
+    assert data["query"] == "18:20"
+    assert client.get("/api/state").json()["schedule"]["reserve"] == "08:50"
