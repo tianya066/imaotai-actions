@@ -171,8 +171,30 @@ git config --system https.proxy http://127.0.0.1:7897
 | 一键运行 | 检查 / 查结果 / 领奖励 / 旅行 / 预约试跑 / 完整执行，日志实时输出 |
 | 设置 | 预约时间、默认商品、地区坐标、代理、奖励/旅行开关、5 种推送 |
 | 同步 GitHub | 一键写入 `IMAOTAI_ACCOUNTS` Secret，并同步省份/城市/坐标 |
+| **内置定时** | 控制台常驻时到点自动执行 `all` / `query`，无需系统计划任务 |
+| **开机自启** | 一键注册 Windows 登录自启，保证定时生效 |
 
 服务只监听 `127.0.0.1`，所有写操作额外要求 `X-IMAOTAI-UI: 1` 请求头，防止其他网页跨站调用。
+
+### 内置定时（推荐）
+
+控制台启动后会带一个调度线程，每分钟检查一次，到点自动触发：
+
+| 时间 | 动作 |
+| --- | --- |
+| 默认 08:55 | `--mode all`（等 09:00 提交预约 + 领奖励 + 旅行） |
+| 默认 18:10 | `--mode query`（查当日结果） |
+
+在「设置 → 定时任务」可改时间、开关。同一天同一项只触发一次，记录写在 `.cache/scheduler_state.json`。
+
+**前提是控制台必须常驻**，因此提供「开机自启控制台（Windows）」开关：勾选后注册计划任务 `iMaoTai-Console`（登录时启动），关闭 Windows 会终止控制台和定时。
+
+Linux / macOS 用 cron 或 systemd 保持常驻即可：
+
+```bash
+# crontab -e
+@reboot cd /path/to/imaotai-actions && nohup .venv/bin/python -m webui --no-browser >/dev/null 2>&1 &
+```
 
 ### 定位方式（免费）
 
