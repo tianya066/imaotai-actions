@@ -10,10 +10,12 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
 import zipfile
+from contextlib import suppress
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -40,6 +42,10 @@ def clean_env() -> dict[str, str]:
 
 
 def main() -> int:
+    # CI 控制台可能是 cp1252 等非 UTF-8 代码页，强制 UTF-8 输出，避免中文断言信息崩溃
+    with suppress(Exception):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     pkg = find_package()
     print(f"SMOKE TARGET: {pkg.name}")
     with tempfile.TemporaryDirectory(prefix="imaotai-smoke-") as td:
@@ -54,6 +60,11 @@ def main() -> int:
         if not exe.exists():
             print(f"FAIL: 产物缺少可执行文件 {exe.name}")
             return 1
+        # zipfile.extractall 不保留可执行位，非 Windows 需手动补 +x
+        if os.name != "nt":
+            for script in (exe, root / "start.sh"):
+                if script.exists():
+                    script.chmod(0o755)
         env = clean_env()
 
         # 1) CLI 入口：无账号应返回业务提示（退出码 2），而不是参数错误
