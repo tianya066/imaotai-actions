@@ -1,7 +1,7 @@
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => Array.from(document.querySelectorAll(selector));
 
-const state = { data: null, stream: null, running: false };
+const state = { data: null, stream: null, running: false, settingsDirty: false, editingId: null };
 
 async function api(path, options = {}) {
   const response = await fetch(path, {
@@ -66,6 +66,10 @@ function shopModeLabel(mode) {
   return SHOP_MODE_LABELS[mode] || mode || "智能选店";
 }
 
+// ---------------------------------------------------------------- 坐标转换
+// 浏览器定位输出 WGS-84；高德/业务侧使用 GCJ-02。
+// 规则：/api/geo/reverse 一律接收 WGS-84；粘贴的高德坐标（GCJ-02）先转回 WGS-84 再反查。
+
 function outOfChina(lat, lng) {
   return lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271;
 }
@@ -106,13 +110,12 @@ function gcj02ToWgs84(lat, lng) {
   return [lat * 2 - gcjLat, lng * 2 - gcjLng];
 }
 
+// 高德拾取器输出固定为「经度,纬度」；两值都在 ±90 内时按此约定，不再猜测顺序
 function parseCoordinate(text) {
   const match = text.match(/(-?\d{1,3}(?:\.\d+)?)\s*[,，]\s*(-?\d{1,3}(?:\.\d+)?)/);
   if (!match) return null;
-  const first = Number(match[1]);
-  const second = Number(match[2]);
-  const lat = Math.abs(first) > 90 ? second : first;
-  const lng = Math.abs(first) > 90 ? first : second;
+  const lng = Number(match[1]);
+  const lat = Number(match[2]);
   if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
   return { lat, lng };
 }
@@ -125,7 +128,7 @@ function fillGeoFields(prefix, lat, lng, province, city) {
 }
 
 function pickOnAmap(hint) {
-  hint.textContent = "在高德拾取器点选门店位置，复制「经度,纬度」粘贴到左侧输入框，再点「解析地址」";
+  hint.textContent = "在高德拾取器点选门店位置，复制「经度,纬度」粘贴到下方输入框，再点「解析地址」";
   window.open("https://lbs.amap.com/tools/picker", "_blank", "noopener");
 }
 
@@ -145,6 +148,7 @@ async function geocodeAddress(prefix) {
   try {
     const coordinate = parseCoordinate(text);
     if (coordinate) {
+      // 高德拾取坐标本身就是 GCJ-02，直接填入表单
       fillGeoFields(prefix, coordinate.lat, coordinate.lng);
       const [wLat, wLng] = gcj02ToWgs84(coordinate.lat, coordinate.lng);
       try {
@@ -192,18 +196,21 @@ async function autoLocate(prefix, button, hint) {
   hint.textContent = "正在请求浏览器定位权限…";
   try {
     const position = await getPosition();
-    const [lat, lng] = wgs84ToGcj02(position.coords.latitude, position.coords.longitude);
+    const wLat = position.coords.latitude;
+    const wLng = position.coords.longitude;
+    const [gcjLat, gcjLng] = wgs84ToGcj02(wLat, wLng);
     const accuracy = Math.round(position.coords.accuracy || 0);
-    document.getElementById(`${prefix}Lat`).value = lat.toFixed(6);
-    document.getElementById(`${prefix}Lng`).value = lng.toFixed(6);
+    document.getElementById(`${prefix}Lat`).value = gcjLat.toFixed(6);
+    document.getElementById(`${prefix}Lng`).value = gcjLng.toFixed(6);
     hint.textContent = "已获取坐标，正在解析省/市…";
     try {
-      const geo = await api(`/api/geo/reverse?lat=${lat}&lng=${lng}`);
+      // 反查接口约定接收 WGS-84，服务端自行处理坐标系
+      const geo = await api(`/api/geo/reverse?lat=${wLat}&lng=${wLng}`);
       if (geo.province) document.getElementById(`${prefix}Province`).value = geo.province;
       if (geo.city) document.getElementById(`${prefix}City`).value = geo.city;
       hint.textContent = `已填充：${geo.province || ""} ${geo.city || ""}（GCJ-02，精度约 ${accuracy} 米）`;
       if (accuracy > 1000) {
-        hint.textContent += "，精度较低，建议改用「地址解析」或「高德拾取」";
+        hint.textContent += "，精度较低，建议改用「解析地址」或「高德拾取」";
       }
     } catch {
       hint.textContent = "坐标已填充，但省/市解析失败，请手动选择";
@@ -221,6 +228,8 @@ async function autoLocate(prefix, button, hint) {
   }
 }
 
+// ---------------------------------------------------------------- 渲染
+
 function renderAccounts() {
   const accounts = state.data?.accounts || [];
   const list = $("#accountList");
@@ -235,8 +244,8 @@ function renderAccounts() {
 
   list.innerHTML = accounts
     .map((account) => {
-      const products = (account.product_ids || []).length
-        ? `商品 ${account.product_ids.length} 个`
+      const products = account.product_count
+        ? `商品 ${account.product_count} 个`
         : "商品：当日全部";
       const meta = [account.province, account.city].filter(Boolean).join(" ") || "未设置地区";
       return `
@@ -254,7 +263,7 @@ function renderAccounts() {
             ${account.has_mt_r ? '<span class="chip">MT-R</span>' : ""}
           </div>
           <div class="ac-foot">
-            <span class="hint" style="margin:0">用户ID ${esc(account.user_id || "-")}</span>
+            <span class="hint" style="margin:0">${account.has_cookie ? "凭证完整" : "缺少 cookie"}</span>
             <div class="ac-actions">
               <button data-act="edit" data-id="${esc(account.id)}">编辑</button>
               <button data-act="del" data-id="${esc(account.id)}" class="danger">删除</button>
@@ -265,20 +274,55 @@ function renderAccounts() {
     .join("");
 }
 
-function renderSettings(settings) {
+const RUN_LABELS = {
+  started: "运行中",
+  success: "成功",
+  failed: "失败",
+  skipped: "被占用，待重试",
+  error: "派发异常",
+  dispatching: "派发中",
+};
+
+function renderScheduleSummary() {
   const schedule = state.data?.schedule || {};
-  $("#schedReserve").textContent = schedule.reserve || "08:55";
-  $("#schedQuery").textContent = schedule.query || "18:10";
-  $("#setScheduleEnabled").checked = schedule.enabled !== false;
+  $("#schedReserve").textContent = schedule.reserve || "未设置";
+  $("#schedQuery").textContent = schedule.query || "未设置";
+}
+
+function renderScheduleSettings() {
+  const schedule = state.data?.schedule || {};
+  $("#setScheduleEnabled").checked = Boolean(schedule.enabled);
   $("#setScheduleReserve").value = schedule.reserve || "08:55";
   $("#setScheduleQuery").value = schedule.query || "18:10";
-  const last = schedule.last || {};
-  $("#scheduleState").textContent = schedule.running
-    ? `已启用 · 上次预约 ${last.reserve || "无"} · 上次查询 ${last.query || "无"}`
-    : "调度线程未运行";
+  const runs = schedule.runs || {};
+  const parts = [];
+  for (const [job, name] of [["reserve", "预约"], ["query", "查询"]]) {
+    const rec = runs[job];
+    if (rec && rec.date) {
+      parts.push(`${name} ${rec.date.slice(5)} ${RUN_LABELS[rec.status] || rec.status}`);
+    } else {
+      parts.push(`${name} 未运行`);
+    }
+  }
+  let statusText;
+  if (schedule.corrupt) {
+    statusText = "调度状态文件损坏，已按关闭处理";
+  } else if (!schedule.running) {
+    statusText = "调度线程未运行";
+  } else if (!schedule.enabled) {
+    statusText = "已关闭 · 打开开关后生效";
+  } else {
+    const next = (schedule.next || {}).reserve;
+    statusText = `已启用 · ${parts.join(" · ")}` + (next ? ` · 下次 ${next.replace("T", " ")}` : "");
+  }
+  $("#scheduleState").textContent = statusText;
   $("#setAutostart").checked = Boolean(schedule.autostart);
   $("#autostartRow").style.display = schedule.autostart_supported ? "" : "none";
+}
+
+function renderSettingsForm(settings) {
   if (!settings) return;
+  if (state.settingsDirty) return; // 用户正在编辑，轮询不覆盖表单
   $("#setReserveTime").value = settings.reserve_time || "09:00";
   $("#setShopMode").value = settings.shop_mode || "SMART";
   $("#setProducts").value = settings.product_ids || "";
@@ -299,17 +343,35 @@ function renderSettings(settings) {
   $("#setAmapKey").placeholder = settings.amap_key_set ? "已配置（留空保持不变）" : "粘贴高德 Web 服务 Key";
 }
 
+function renderSettings() {
+  renderScheduleSummary();
+  renderScheduleSettings();
+  renderSettingsForm(state.data?.settings);
+}
+
 async function refresh() {
   try {
     state.data = await api("/api/state");
     $("#versionPill").textContent = `v${state.data.version} · App ${state.data.latest_version}`;
     renderAccounts();
-    renderSettings(state.data.settings);
-    if (state.data.active) {
-      setRunning(true);
-    }
+    renderSettings();
+    syncRunning();
   } catch (error) {
     toast(`加载失败：${error.message}`, "err");
+  }
+}
+
+// 服务端有活动任务但本页没在跟踪时，自动接上它的日志流
+function syncRunning() {
+  const active = state.data?.active;
+  if (active && !state.stream) {
+    $("#consoleTitle").textContent = `控制台 · ${active.label}`;
+    setRunning(true);
+    attachStream(active.id);
+    return;
+  }
+  if (!active && !state.stream) {
+    setRunning(false);
   }
 }
 
@@ -326,7 +388,7 @@ function setRunning(running) {
 function consoleLine(line) {
   let cls = "";
   if (/成功|✅|正常/.test(line)) cls = "c-ok";
-  else if (/WARNING|失败|❌|错误|Traceback|Error/.test(line)) cls = "c-err";
+  else if (/失败|❌|错误|Traceback|Error|WARNING/.test(line)) cls = "c-err";
   else if (/INFO|远程探测/.test(line)) cls = "c-info";
   else if (/等待|跳过|尚未/.test(line)) cls = "c-warn";
   return `<span class="${cls}">${esc(line)}</span>`;
@@ -374,9 +436,7 @@ function attachStream(jobId) {
       source.close();
       state.stream = null;
       setRunning(false);
-      appendConsole([
-        `—— 任务结束：${payload.status}（exit ${payload.returncode ?? "-"}） ——`,
-      ]);
+      appendConsole([`—— 任务结束：${payload.status}（exit ${payload.returncode ?? "-"}） ——`]);
       refresh();
     }
   };
@@ -401,7 +461,7 @@ async function sendCode() {
       method: "POST",
       body: JSON.stringify({ mobile }),
     });
-    $("#addHint").textContent = `验证码已发送，设备 ID：${payload.device_id}`;
+    $("#addHint").textContent = "验证码已发送，请查看短信";
     toast("验证码已发送");
     let left = 60;
     const timer = setInterval(() => {
@@ -468,7 +528,15 @@ async function importJson() {
     toast("JSON 格式错误", "err");
     return;
   }
-  const items = Array.isArray(parsed) ? parsed : [parsed];
+  let items = Array.isArray(parsed) ? parsed : [parsed];
+  if (!Array.isArray(parsed) && parsed && Array.isArray(parsed.accounts)) {
+    items = parsed.accounts; // 兼容整份 {"accounts":[...]} 导出
+  }
+  items = items.filter((item) => item && typeof item === "object");
+  if (!items.length) {
+    toast("没有找到账号对象", "err");
+    return;
+  }
   try {
     for (const item of items) {
       await api("/api/accounts", { method: "POST", body: JSON.stringify(item) });
@@ -478,6 +546,54 @@ async function importJson() {
     await refresh();
   } catch (error) {
     toast(`导入失败：${error.message}`, "err");
+  }
+}
+
+async function openEdit(accountId) {
+  try {
+    const account = await api(`/api/accounts/${encodeURIComponent(accountId)}`);
+    state.editingId = account.id;
+    $("#editLabel").value = account.label || "";
+    $("#editProvince").value = account.province || "";
+    $("#editCity").value = account.city || "";
+    $("#editLat").value = account.lat || "";
+    $("#editLng").value = account.lng || "";
+    $("#editShopMode").value = account.shop_mode || "SMART";
+    $("#editShopId").value = account.shop_id || "AUTO";
+    $("#editProducts").value = (account.product_ids || []).join(",");
+    $("#editTitle").textContent = `编辑账号 ${account.mobile_masked}`;
+    openModal("modalEdit");
+  } catch (error) {
+    toast(`读取账号失败：${error.message}`, "err");
+  }
+}
+
+async function saveEdit() {
+  if (!state.editingId) return;
+  const products = $("#editProducts").value
+    .split(/[,，]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  try {
+    await api("/api/accounts", {
+      method: "POST",
+      body: JSON.stringify({
+        id: state.editingId,
+        label: $("#editLabel").value.trim(),
+        province: $("#editProvince").value.trim(),
+        city: $("#editCity").value.trim(),
+        lat: $("#editLat").value.trim(),
+        lng: $("#editLng").value.trim(),
+        shop_mode: $("#editShopMode").value,
+        shop_id: $("#editShopId").value.trim() || "AUTO",
+        product_ids: products,
+      }),
+    });
+    toast("账号已更新");
+    closeModal("modalEdit");
+    await refresh();
+  } catch (error) {
+    toast(`更新失败：${error.message}`, "err");
   }
 }
 
@@ -493,9 +609,6 @@ async function saveSettings() {
     proxy: $("#setProxy").value,
     enable_rewards: $("#setRewards").checked ? "true" : "false",
     enable_travel: $("#setTravel").checked ? "true" : "false",
-    schedule_enabled: $("#setScheduleEnabled").checked,
-    schedule_reserve: $("#setScheduleReserve").value,
-    schedule_query: $("#setScheduleQuery").value,
   };
   const secrets = {
     sckey: $("#setSckey").value,
@@ -510,26 +623,21 @@ async function saveSettings() {
     if (value.trim()) payload[key] = value.trim();
   }
   try {
-    await api("/api/settings", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
+    await api("/api/settings", { method: "POST", body: JSON.stringify(payload) });
     await api("/api/schedule", {
       method: "POST",
       body: JSON.stringify({
-        enabled: payload.schedule_enabled,
-        reserve: payload.schedule_reserve,
-        query: payload.schedule_query,
+        enabled: $("#setScheduleEnabled").checked,
+        reserve: $("#setScheduleReserve").value,
+        query: $("#setScheduleQuery").value,
       }),
     });
     const wanted = $("#setAutostart").checked;
     const current = Boolean(state.data?.schedule?.autostart);
     if (wanted !== current) {
-      await api("/api/autostart", {
-        method: "POST",
-        body: JSON.stringify({ enabled: wanted }),
-      });
+      await api("/api/autostart", { method: "POST", body: JSON.stringify({ enabled: wanted }) });
     }
+    state.settingsDirty = false;
     toast("设置已保存");
     closeModal("modalSettings");
     await refresh();
@@ -544,10 +652,14 @@ async function syncGithub() {
     toast("仓库格式应为 owner/repo", "err");
     return;
   }
+  if (!$("#setSyncConfirm").checked) {
+    toast("请先勾选确认目标仓库", "err");
+    return;
+  }
   try {
     const payload = await api("/api/sync-github", {
       method: "POST",
-      body: JSON.stringify({ repo }),
+      body: JSON.stringify({ repo, confirm: repo }),
     });
     toast("已开始同步，请查看控制台");
     closeModal("modalSettings");
@@ -564,10 +676,16 @@ function bind() {
   $("#btnRefresh").addEventListener("click", refresh);
   $("#btnAdd").addEventListener("click", () => openModal("modalAdd"));
   $("#btnSettings").addEventListener("click", () => {
-    renderSettings(state.data?.settings);
+    state.settingsDirty = false;
+    renderSettings();
     openModal("modalSettings");
   });
   $("#btnClear").addEventListener("click", clearConsole);
+
+  // 用户开始编辑后置脏，轮询不再覆盖表单
+  $("#modalSettings").addEventListener("input", () => {
+    state.settingsDirty = true;
+  });
 
   $$("[data-close]").forEach((button) => {
     button.addEventListener("click", () => closeModal(button.dataset.close));
@@ -600,6 +718,7 @@ function bind() {
   $("#btnGeocodeSettings").addEventListener("click", () => geocodeAddress("set"));
   $("#btnVerify").addEventListener("click", verifyLogin);
   $("#btnImportJson").addEventListener("click", importJson);
+  $("#btnSaveEdit").addEventListener("click", saveEdit);
   $("#btnSaveSettings").addEventListener("click", saveSettings);
   $("#btnSync").addEventListener("click", syncGithub);
 
@@ -615,29 +734,7 @@ function bind() {
     const account = (state.data?.accounts || []).find((item) => item.id === button.dataset.id);
     if (!account) return;
     if (button.dataset.act === "edit") {
-      $$(".tab")[1].click();
-      $("#jsonInput").value = JSON.stringify(
-        {
-          label: account.label,
-          mobile: account.mobile,
-          user_id: account.user_id,
-          device_id: "",
-          token: "",
-          cookie: "",
-          mt_version: account.mt_version,
-          province: account.province,
-          city: account.city,
-          lat: account.lat,
-          lng: account.lng,
-          shop_id: account.shop_id,
-          shop_mode: account.shop_mode,
-          product_ids: account.product_ids,
-        },
-        null,
-        2
-      );
-      toast("出于安全考虑，编辑时需重新填写 token/cookie/device_id", "err");
-      openModal("modalAdd");
+      await openEdit(account.id);
     } else if (button.dataset.act === "del") {
       if (!confirm(`确定删除 ${account.mobile_masked}？`)) return;
       try {

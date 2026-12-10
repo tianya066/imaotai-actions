@@ -161,11 +161,35 @@ def reserve_item(
                 time.sleep(settings.retry_interval)
                 continue
             return ReservationOutcome(item_id, item_label(item_id), shop_id, False, code, str(message), retried)
-        except (ApiError, requests.RequestException) as exc:
+        except requests.Timeout as exc:
+            # 写请求超时 = 结果未知。自动重发可能造成重复提交，交由服务端幂等/人工查询兜底。
+            LOGGER.warning("[%s] 申购 %s 超时，结果未确认: %s", account.display_name, item_id, exc)
+            return ReservationOutcome(
+                item_id, item_label(item_id), shop_id, False, None,
+                "请求超时，提交结果未确认，请于 18:00 后查询申购记录", retried,
+            )
+        except requests.ConnectionError as exc:
             last_message = str(exc)
-            LOGGER.warning("[%s] 申购 %s 失败（第 %d 次）: %s", account.display_name, item_id, attempt + 1, exc)
+            LOGGER.warning("[%s] 申购 %s 连接失败（第 %d 次）: %s", account.display_name, item_id, attempt + 1, exc)
             if attempt < settings.retry_times:
                 time.sleep(settings.retry_interval * (attempt + 1))
+                continue
+            return ReservationOutcome(item_id, item_label(item_id), shop_id, False, None, last_message, retried)
+        except ApiError as exc:
+            last_message = str(exc)
+            retryable = exc.code in (429, 500, 502, 503, 504)
+            LOGGER.warning("[%s] 申购 %s 失败（第 %d 次）: %s", account.display_name, item_id, attempt + 1, exc)
+            if retryable and attempt < settings.retry_times:
+                time.sleep(settings.retry_interval * (attempt + 1))
+                continue
+            return ReservationOutcome(item_id, item_label(item_id), shop_id, False, exc.code, last_message, retried)
+        except requests.RequestException as exc:
+            last_message = str(exc)
+            LOGGER.warning("[%s] 申购 %s 网络异常，结果未确认: %s", account.display_name, item_id, exc)
+            return ReservationOutcome(
+                item_id, item_label(item_id), shop_id, False, None,
+                f"网络异常，提交结果未确认：{last_message}", retried,
+            )
         except Exception as exc:
             last_message = str(exc)
             LOGGER.exception("[%s] 申购 %s 异常", account.display_name, item_id)
@@ -199,8 +223,11 @@ def reserve_account(client: MoutaiClient, settings: Settings) -> AccountReport:
     return report
 
 
-def run_rewards(client: MoutaiClient, report: AccountReport) -> None:
+def run_rewards(client: MoutaiClient, report: AccountReport, dry_run: bool = False) -> None:
     account = client.account
+    if dry_run:
+        report.add_note("[试跑] 跳过奖励领取等写操作")
+        return
     texts: list[str] = []
     try:
         energy = client.get_energy_award()
@@ -240,8 +267,10 @@ def run_rewards(client: MoutaiClient, report: AccountReport) -> None:
     report.reward_text = "；".join(texts)
 
 
-def run_travel(client: MoutaiClient, report: AccountReport) -> None:
+def run_travel(client: MoutaiClient, report: AccountReport, dry_run: bool = False) -> None:
     account = client.account
+    if dry_run:
+        return
     now = now_cn()
     if not (9 <= now.hour < 20):
         return
@@ -395,16 +424,16 @@ def main(argv: list[str] | None = None) -> int:
                 report.add_note("当前不在预约窗口（9:00-12:00），仅执行奖励任务")
             reports.append(report)
             if settings.enable_rewards:
-                run_rewards(client, report)
+                run_rewards(client, report, dry_run=settings.dry_run)
             if settings.enable_travel:
-                run_travel(client, report)
+                run_travel(client, report, dry_run=settings.dry_run)
 
     elif args.mode == "rewards":
         for account in settings.accounts:
             account.mt_version = account.mt_version or mt_version
             client = MoutaiClient(account, timeout=settings.timeout)
             report = AccountReport(account)
-            run_rewards(client, report)
+            run_rewards(client, report, dry_run=settings.dry_run)
             reports.append(report)
 
     elif args.mode == "travel":
@@ -412,7 +441,7 @@ def main(argv: list[str] | None = None) -> int:
             account.mt_version = account.mt_version or mt_version
             client = MoutaiClient(account, timeout=settings.timeout)
             report = AccountReport(account)
-            run_travel(client, report)
+            run_travel(client, report, dry_run=settings.dry_run)
             reports.append(report)
 
     elif args.mode == "special":
@@ -449,12 +478,13 @@ def main(argv: list[str] | None = None) -> int:
 
     title, summary = build_summary(reports)
     print("\n" + summary)
-    notifier.send(title, summary)
-    failed = any(
-        report.errors or any(not outcome.success for outcome in report.outcomes)
-        for report in reports
-    )
-    return 1 if failed and args.mode in {"all", "reserve", "special"} else 0
+    if settings.dry_run:
+        LOGGER.info("[试跑] 跳过推送通知")
+    else:
+        notifier.send(title, summary)
+    # 失败语义对所有模式一致：任何账号级错误都返回非零，供计划任务/Actions 感知
+    failed = any(report.errors or any(not outcome.success for outcome in report.outcomes) for report in reports)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

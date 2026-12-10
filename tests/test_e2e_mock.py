@@ -19,6 +19,7 @@ from imaotai.main import main
 
 class MockHandler(BaseHTTPRequestHandler):
     reserve_payloads: ClassVar[list[dict]] = []
+    posted_paths: ClassVar[list[str]] = []
     base_url: ClassVar[str] = ""
 
     def log_message(self, format, *args):
@@ -73,6 +74,7 @@ class MockHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
+        MockHandler.posted_paths.append(path)
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b"{}"
         try:
@@ -108,6 +110,7 @@ def mock_server(monkeypatch):
     base = f"http://127.0.0.1:{server.server_address[1]}"
     MockHandler.base_url = base
     MockHandler.reserve_payloads = []
+    MockHandler.posted_paths = []
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     monkeypatch.setattr(client_module, "BASE_APP", base)
@@ -155,3 +158,51 @@ def test_full_flow_with_mock(monkeypatch, mock_server):
     assert decrypted["itemInfoList"][0]["itemId"] == "10941"
     assert decrypted["shopId"] == "shop1"
     assert decrypted["sessionId"] == 123
+
+
+def _account_payload() -> dict:
+    return {
+        "label": "测试账号",
+        "mobile": "13800000000",
+        "user_id": "10000001",
+        "device_id": "device-1",
+        "token": "header.eyJleHAiOjE4OTM0NTYwMDB9.signature",
+        "cookie": "MT-Token-Wap=abc;MT-Device-ID-Wap=device-1;",
+        "province": "贵州省",
+        "city": "贵阳市",
+        "lat": "26.6",
+        "lng": "106.7",
+        "shop_id": "AUTO",
+        "shop_mode": "SMART",
+        "product_ids": ["10941"],
+    }
+
+
+def test_dry_run_makes_no_write_requests(monkeypatch, mock_server):
+    from imaotai.utils import now_cn
+
+    current = now_cn()
+    reserve_time = current.replace(second=0, microsecond=0).strftime("%H:%M")
+    monkeypatch.setenv("IMAOTAI_ACCOUNTS", json.dumps([_account_payload()], ensure_ascii=False))
+    monkeypatch.setenv("IMAOTAI_MT_VERSION", "1.9.20")
+    monkeypatch.setenv("IMAOTAI_RESERVE_TIME", reserve_time)
+    monkeypatch.setenv("IMAOTAI_RESERVE_WINDOW_MINUTES", "180")
+
+    code = main(["--mode", "all", "--dry-run"])
+    assert code == 0
+    # 预约提交、奖励领取、旅行开始等写请求都应为零
+    write_paths = [p for p in MockHandler.posted_paths if "/reservation/add" in p or "Award" in p or "Travel" in p or "Reward" in p]
+    assert write_paths == []
+    assert MockHandler.reserve_payloads == []
+
+
+def test_check_failure_returns_nonzero(monkeypatch, mock_server):
+    monkeypatch.setenv("IMAOTAI_ACCOUNTS", json.dumps([_account_payload()], ensure_ascii=False))
+    monkeypatch.setenv("IMAOTAI_MT_VERSION", "1.9.20")
+
+    def boom(self):
+        raise client_module.ApiError("模拟账号失效", code=401)
+
+    monkeypatch.setattr(client_module.MoutaiClient, "userinfo", boom)
+    code = main(["--mode", "check"])
+    assert code == 1

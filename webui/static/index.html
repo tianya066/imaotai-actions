@@ -41,7 +41,7 @@
         <div class="schedule-box">
           <div class="schedule-row"><span>自动预约</span><b id="schedReserve">08:55</b></div>
           <div class="schedule-row"><span>结果查询</span><b id="schedQuery">18:10</b></div>
-          <p class="hint">GitHub Actions / 本地计划任务触发，脚本内部等到 09:00 提交</p>
+          <p class="hint">控制台内置定时触发（需保持运行），脚本内部等到 09:00 提交</p>
         </div>
       </section>
 
@@ -114,7 +114,7 @@
           <span class="hint" id="locateHintAdd">浏览器定位可能只有城市级精度，建议用地址解析</span>
         </div>
         <div class="locate-row">
-          <input id="addrAdd" placeholder="输入小区/写字楼/路名，或粘贴高德坐标 104.069210,30.664284" />
+          <input id="addrAdd" placeholder="输入小区/写字楼/路名，或粘贴高德坐标（经度,纬度）" />
           <button type="button" class="ghost" id="btnGeocodeAdd">解析地址</button>
         </div>
         <div class="grid-4">
@@ -168,7 +168,7 @@
         <span class="hint" id="locateHintSettings">按当前位置填充省/市/经纬度（已转换为高德 GCJ-02）</span>
       </div>
       <div class="locate-row">
-        <input id="addrSet" placeholder="输入小区/写字楼/路名，或粘贴高德坐标 104.069210,30.664284" />
+        <input id="addrSet" placeholder="输入小区/写字楼/路名，或粘贴高德坐标（经度,纬度）" />
         <button type="button" class="ghost" id="btnGeocodeSettings">解析地址</button>
       </div>
 
@@ -206,11 +206,49 @@
         <input id="setRepo" placeholder="owner/repo" value="tianya066/imaotai-actions" />
         <button class="ghost" id="btnSync">同步账号 Secret</button>
       </div>
-      <p class="hint">需要本机已登录 GitHub CLI（gh auth login）；同步会写入 IMAOTAI_ACCOUNTS 及省份/城市/坐标变量。</p>
+      <label class="switch" style="margin-top:10px">
+        <input type="checkbox" id="setSyncConfirm" /><span></span>确认覆盖该仓库的 IMAOTAI_ACCOUNTS
+      </label>
+      <p class="hint">需要本机已登录 GitHub CLI（gh auth login）；同步会写入 IMAOTAI_ACCOUNTS 及省份/城市/坐标变量。本地无可用账号时会拒绝同步。</p>
 
       <div class="modal-foot">
         <button class="ghost" data-close="modalSettings">取消</button>
         <button class="primary" id="btnSaveSettings">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 编辑账号 -->
+  <div class="modal" id="modalEdit" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="editTitle">编辑账号</h3>
+        <button class="icon-btn" data-close="modalEdit">✕</button>
+      </div>
+      <p class="hint" style="margin-top:-6px">凭证（token/cookie/device_id）不在此处修改；重新登录即可自动刷新。</p>
+      <div class="grid-2">
+        <label class="field"><span>备注名</span><input id="editLabel" /></label>
+        <label class="field"><span>选店模式</span>
+          <select id="editShopMode">
+            <option value="SMART">智能选店（有货优先，最近为主）</option>
+            <option value="NEAREST">最近门店</option>
+            <option value="INVENTORY">库存最多</option>
+          </select>
+        </label>
+      </div>
+      <div class="grid-4">
+        <label class="field"><span>省份</span><input id="editProvince" /></label>
+        <label class="field"><span>城市</span><input id="editCity" /></label>
+        <label class="field"><span>纬度</span><input id="editLat" /></label>
+        <label class="field"><span>经度</span><input id="editLng" /></label>
+      </div>
+      <div class="grid-2">
+        <label class="field"><span>固定门店 ID（AUTO=自动选店）</span><input id="editShopId" placeholder="AUTO" /></label>
+        <label class="field"><span>商品 ID（逗号分隔，留空=当日全部）</span><input id="editProducts" /></label>
+      </div>
+      <div class="modal-foot">
+        <button class="ghost" data-close="modalEdit">取消</button>
+        <button class="primary" id="btnSaveEdit">保存</button>
       </div>
     </div>
   </div>

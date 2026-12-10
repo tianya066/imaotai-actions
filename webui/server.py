@@ -1,13 +1,22 @@
-"""FastAPI 管理端。仅监听 127.0.0.1。"""
+"""FastAPI 管理端。仅监听 127.0.0.1。
+
+安全模型（代码审查后重写）：
+- 所有接口校验来源 IP 与 Host 头（防 DNS rebinding）；
+- 写接口额外要求 X-IMAOTAI-UI 头；EventSource 流无法带自定义头，仅本机可读；
+- 账号列表只暴露稳定内部 id 与脱敏字段，完整资料走按需读取的详情接口；
+- GitHub 同步要求显式确认目标仓库，拒绝用空账号覆盖远端 Secret。
+"""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager, suppress
 from typing import Any
+from urllib.parse import urlparse
 
 import requests
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -24,16 +33,25 @@ from webui import autostart
 from webui.jobs import JobManager
 from webui.scheduler import Scheduler
 from webui.store import (
+    ConfigError,
+    create_account,
     delete_account,
     env_defaults,
+    find_account,
     list_accounts,
     load_config,
     read_env,
-    upsert_account,
+    update_account,
     write_env,
+)
+from webui.store import (
+    account_id as compute_account_id,
 )
 
 STATIC_DIR = resource_path("webui", "static")
+_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_LOCAL_CLIENTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+_UI_VERSION = "2.1.0"
 
 
 @asynccontextmanager
@@ -51,20 +69,29 @@ _pending_devices: dict[str, str] = {}
 _version_cache: dict[str, Any] = {"value": "", "ts": 0.0}
 
 
-def _schedule_trigger(mode: str) -> None:
-    try:
-        jobs.start_mode(mode)
-    except RuntimeError:
-        pass
+def _schedule_trigger(mode: str) -> str:
+    """派发定时任务；失败抛 RuntimeError，由调度器记录原因。"""
+    return jobs.start_mode(mode).id
 
 
-scheduler = Scheduler(_schedule_trigger)
+scheduler = Scheduler(_schedule_trigger, job_status=jobs.status_of)
+
+
+def _host_ok(request: Request) -> bool:
+    host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]").lower()
+    return host in {"127.0.0.1", "localhost", "::1", "testserver"} or host.startswith("127.")
+
+
+def _local_only(request: Request) -> None:
+    client = request.client.host if request.client else ""
+    if client not in _LOCAL_CLIENTS:
+        raise HTTPException(status_code=403, detail="仅允许本机访问")
+    if not _host_ok(request):
+        raise HTTPException(status_code=403, detail="Host 校验失败")
 
 
 def guard(request: Request) -> None:
-    host = request.client.host if request.client else ""
-    if host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
-        raise HTTPException(status_code=403, detail="仅允许本机访问")
+    _local_only(request)
     if request.headers.get("x-imaotai-ui") != "1":
         raise HTTPException(status_code=403, detail="缺少本地调用标识")
 
@@ -81,31 +108,54 @@ def mask_phone(mobile: str) -> str:
     return f"{mobile[:3]}****{mobile[-4:]}" if len(mobile) >= 11 else mask(mobile, 2, 2)
 
 
+def mask_url(value: str) -> str:
+    """隐藏代理 URL 中的密码。"""
+    if not value:
+        return ""
+    with suppress(ValueError):
+        parsed = urlparse(value)
+        if parsed.password:
+            netloc = parsed.netloc.replace(f":{parsed.password}@", ":***@")
+            return value.replace(parsed.netloc, netloc)
+    return value
+
+
 def account_view(account: dict[str, Any]) -> dict[str, Any]:
+    """列表视图：不含手机号原值与精确坐标。"""
     token = str(account.get("token") or "")
     exp = jwt_expiry(token) if token else None
     days = round((exp - time.time()) / 86400, 1) if exp else None
+    mobile = str(account.get("mobile") or "")
     return {
-        "id": str(account.get("mobile") or ""),
-        "mobile": str(account.get("mobile") or ""),
-        "mobile_masked": mask_phone(str(account.get("mobile") or "")),
+        "id": compute_account_id(account),
+        "mobile_masked": mask_phone(mobile),
         "label": str(account.get("label") or "未命名账号"),
         "province": str(account.get("province") or ""),
         "city": str(account.get("city") or ""),
-        "lat": str(account.get("lat") or ""),
-        "lng": str(account.get("lng") or ""),
-        "shop_id": str(account.get("shop_id") or "AUTO"),
         "shop_mode": str(account.get("shop_mode") or "SMART"),
-        "product_ids": account.get("product_ids") or [],
-        "user_id": str(account.get("user_id") or ""),
-        "device_id": mask(str(account.get("device_id") or ""), 6, 4),
+        "product_count": len(account.get("product_ids") or []),
         "mt_version": str(account.get("mt_version") or DEFAULT_MT_VERSION),
         "token_exp": exp,
         "token_days": days,
         "has_cookie": bool(account.get("cookie")),
         "has_mt_r": bool(account.get("mt_r")),
-        "ready": all(account.get(key) for key in ("mobile", "user_id", "device_id", "token")),
+        "ready": bool(mobile and account.get("user_id") and account.get("device_id") and token),
     }
+
+
+def account_detail(account: dict[str, Any]) -> dict[str, Any]:
+    """详情视图：本机编辑表单需要坐标与商品列表，但凭证仍只返回存在性。"""
+    view = account_view(account)
+    view.update(
+        {
+            "lat": str(account.get("lat") or ""),
+            "lng": str(account.get("lng") or ""),
+            "shop_id": str(account.get("shop_id") or "AUTO"),
+            "product_ids": account.get("product_ids") or [],
+            "user_id": str(account.get("user_id") or ""),
+        }
+    )
+    return view
 
 
 def latest_version() -> str:
@@ -135,7 +185,7 @@ def settings_view() -> dict[str, Any]:
         "shop_mode": env.get("IMAOTAI_SHOP_MODE") or "SMART",
         "enable_rewards": env.get("IMAOTAI_ENABLE_REWARDS") or "true",
         "enable_travel": env.get("IMAOTAI_ENABLE_TRAVEL") or "true",
-        "proxy": env.get("IMAOTAI_PROXY") or "",
+        "proxy": mask_url(env.get("IMAOTAI_PROXY") or ""),
         "amap_key_set": bool(env.get("IMAOTAI_AMAP_KEY")),
         "notify": {
             "sckey": bool(env.get("SCKEY")),
@@ -148,9 +198,12 @@ def settings_view() -> dict[str, Any]:
 
 
 def amap_key() -> str:
-    import os
-
     return (read_env().get("IMAOTAI_AMAP_KEY") or os.getenv("IMAOTAI_AMAP_KEY", "")).strip()
+
+
+@app.exception_handler(ConfigError)
+async def config_error_handler(_request: Request, exc: ConfigError) -> JSONResponse:
+    return JSONResponse(status_code=500, content={"detail": str(exc)})
 
 
 @app.get("/")
@@ -158,12 +211,12 @@ async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 
-@app.get("/api/state")
+@app.get("/api/state", dependencies=[Depends(guard)])
 async def state() -> dict[str, Any]:
     accounts = [account_view(item) for item in list_accounts()]
     return {
         "server_time": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "version": "2.0.0",
+        "version": _UI_VERSION,
         "latest_version": latest_version(),
         "accounts": accounts,
         "settings": settings_view(),
@@ -179,9 +232,18 @@ async def state() -> dict[str, Any]:
     }
 
 
+@app.get("/api/accounts/{account_id}", dependencies=[Depends(guard)])
+async def account_detail_endpoint(account_id: str) -> dict[str, Any]:
+    accounts = list_accounts()
+    index = find_account(accounts, account_id)
+    if index < 0:
+        raise HTTPException(status_code=404, detail="账号不存在")
+    return account_detail(accounts[index])
+
+
 @app.get("/api/geo/reverse", dependencies=[Depends(guard)])
 async def geo_reverse(lat: float, lng: float) -> dict[str, Any]:
-    """WGS-84 坐标反查省/市（中文），优先 BigDataCloud，失败回退 Nominatim。"""
+    """WGS-84 坐标反查省/市（中文），优先高德（需 Key），失败回退 BigDataCloud / Nominatim。"""
     if not (-90 <= lat <= 90 and -180 <= lng <= 180):
         raise HTTPException(status_code=400, detail="坐标不合法")
 
@@ -327,7 +389,7 @@ async def geo_search(q: str) -> dict[str, Any]:
         address = first.get("address") or {}
         province = str(address.get("state") or address.get("province") or "").strip()
         city = str(address.get("city") or address.get("town") or address.get("county") or "").strip()
-        # Nominatim 的 city 有时返回区（如锦江区），用 BigDataCloud 补成地级市
+        # Nominatim 的 city 有时返回区，用 BigDataCloud 补成地级市
         with suppress(Exception):
             detail = requests.get(
                 "https://api.bigdatacloud.net/data/reverse-geocode-client",
@@ -356,22 +418,31 @@ async def geo_search(q: str) -> dict[str, Any]:
 
 @app.post("/api/accounts", dependencies=[Depends(guard)])
 async def save_account(payload: dict[str, Any]) -> dict[str, Any]:
+    """带 id 或已存在手机号 -> 增量更新（不注入默认值）；否则新建。"""
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="请求体应为 JSON 对象")
+    incoming_id = str(payload.get("id") or "").strip()
     mobile = str(payload.get("mobile") or "").strip()
+    accounts = list_accounts()
+    existing_index = -1
+    if incoming_id:
+        existing_index = find_account(accounts, incoming_id)
+    if existing_index < 0 and mobile:
+        existing_index = find_account(accounts, mobile)
+    if existing_index >= 0:
+        changes = {k: v for k, v in payload.items() if k not in ("id",)}
+        target = incoming_id or mobile  # find_account 同时支持 id 与手机号匹配
+        updated = update_account(target, changes)
+        return {"ok": True, "created": False, "account": account_view(updated)}
     if not mobile:
         raise HTTPException(status_code=400, detail="手机号不能为空")
-    account = dict(payload)
-    account["mobile"] = mobile
-    account.setdefault("label", f"账号{mobile[-4:]}")
-    account.setdefault("shop_id", "AUTO")
-    account.setdefault("shop_mode", "SMART")
-    account.setdefault("product_ids", [])
-    upsert_account(account)
-    return {"ok": True}
+    created = create_account(payload)
+    return {"ok": True, "created": True, "account": account_view(created)}
 
 
-@app.delete("/api/accounts/{mobile}", dependencies=[Depends(guard)])
-async def remove_account(mobile: str) -> dict[str, Any]:
-    if not delete_account(mobile):
+@app.delete("/api/accounts/{account_id}", dependencies=[Depends(guard)])
+async def remove_account(account_id: str) -> dict[str, Any]:
+    if not delete_account(account_id):
         raise HTTPException(status_code=404, detail="账号不存在")
     return {"ok": True}
 
@@ -422,9 +493,9 @@ async def verify_code(payload: dict[str, Any]) -> dict[str, Any]:
         "shop_mode": str(payload.get("shop_mode") or env.get("IMAOTAI_SHOP_MODE") or "SMART"),
         "product_ids": payload.get("product_ids") or [],
     }
-    upsert_account(account)
+    saved = create_account(account)
     _pending_devices.pop(mobile, None)
-    return {"ok": True, "account": account_view(account)}
+    return {"ok": True, "account": account_view(saved)}
 
 
 @app.post("/api/run", dependencies=[Depends(guard)])
@@ -444,8 +515,11 @@ async def run_mode(payload: dict[str, Any]) -> dict[str, Any]:
 async def save_schedule(payload: dict[str, Any]) -> dict[str, Any]:
     if payload.get("clear_last"):
         scheduler.clear_last()
-    state = scheduler.update(payload)
-    return {"ok": True, "schedule": {**state, "running": scheduler.running}}
+    try:
+        view = scheduler.update(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "schedule": {**view, "running": scheduler.running}}
 
 
 @app.post("/api/autostart", dependencies=[Depends(guard)])
@@ -459,7 +533,7 @@ async def toggle_autostart(payload: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "enabled": want, "detail": message}
 
 
-@app.get("/api/jobs/{job_id}")
+@app.get("/api/jobs/{job_id}", dependencies=[Depends(guard)])
 async def job_state(job_id: str) -> dict[str, Any]:
     job = jobs.get(job_id)
     if not job:
@@ -467,24 +541,31 @@ async def job_state(job_id: str) -> dict[str, Any]:
     return job.snapshot(0)
 
 
-@app.get("/api/jobs/{job_id}/stream")
+@app.get("/api/jobs/{job_id}/stream", dependencies=[Depends(_local_only)])
 async def job_stream(job_id: str) -> StreamingResponse:
     job = jobs.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="任务不存在")
 
     async def generator():
+        import asyncio
+
         offset = 0
         while True:
             snapshot = job.snapshot(offset)
             for line in snapshot["lines"]:
                 yield f"data: {json.dumps({'line': line}, ensure_ascii=False)}\n\n"
-            offset += len(snapshot["lines"])
-            if job.status != "running" and offset >= snapshot["total"]:
-                yield f"data: {json.dumps({'done': True, 'status': job.status, 'returncode': job.returncode}, ensure_ascii=False)}\n\n"
+            offset = snapshot["total"]
+            if job.status != "running":
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {"done": True, "status": job.status, "returncode": job.returncode},
+                        ensure_ascii=False,
+                    )
+                    + "\n\n"
+                )
                 break
-            import asyncio
-
             await asyncio.sleep(0.3)
 
     return StreamingResponse(generator(), media_type="text/event-stream")
@@ -521,10 +602,17 @@ async def save_settings(payload: dict[str, Any]) -> dict[str, Any]:
 
 @app.post("/api/sync-github", dependencies=[Depends(guard)])
 async def sync_github(payload: dict[str, Any]) -> dict[str, Any]:
-    repo = str(payload.get("repo") or "tianya066/imaotai-actions").strip()
+    repo = str(payload.get("repo") or "").strip()
+    if not _REPO_RE.match(repo):
+        raise HTTPException(status_code=400, detail="仓库格式应为 owner/repo")
+    if str(payload.get("confirm") or "").strip() != repo:
+        raise HTTPException(status_code=400, detail="请勾选确认后再同步，目标仓库必须与输入一致")
     data = load_config()
+    accounts = [item for item in data.get("accounts") or [] if isinstance(item, dict)]
+    if not accounts or not any(str(item.get("token") or "") for item in accounts):
+        raise HTTPException(status_code=400, detail="本地没有含 token 的可用账号，拒绝覆盖远端 Secret")
     body = json.dumps(data, ensure_ascii=False)
-    first = (data.get("accounts") or [{}])[0] if data.get("accounts") else {}
+    first = accounts[0]
     variables = {
         "IMAOTAI_PROVINCE": str(first.get("province") or ""),
         "IMAOTAI_CITY": str(first.get("city") or ""),
@@ -533,11 +621,14 @@ async def sync_github(payload: dict[str, Any]) -> dict[str, Any]:
     }
     try:
         job = jobs.start_github_sync(repo, body, variables)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"ok": True, "job_id": job.id}
 
 
 @app.exception_handler(Exception)
-async def fallback_error(request: Request, exc: Exception) -> JSONResponse:
+async def fallback_error(_request: Request, exc: Exception) -> JSONResponse:
+    # HTTPException 由 Starlette 内建处理，不会进入这里；此处兜底未知异常，不透传上游正文
     return JSONResponse(status_code=500, content={"detail": f"{type(exc).__name__}: {exc}"})

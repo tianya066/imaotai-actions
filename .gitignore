@@ -1,7 +1,9 @@
 __pycache__/
 *.py[cod]
 .env
+.env.*
 config.json
+config.json.tmp
 .cache/
 .pytest_cache/
 .ruff_cache/
@@ -11,3 +13,4 @@ venv/
 dist/
 build/
 *.spec
+*.tmp

@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
 import threading
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from imaotai.paths import app_root, is_frozen
+
+ROOT = app_root()
 
 
 @dataclass
@@ -24,18 +27,24 @@ class Job:
     started_at: float = field(default_factory=time.time)
     ended_at: float | None = None
     lines: list[str] = field(default_factory=list)
+    base_index: int = 0
+    max_lines: int = 5000
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def append(self, line: str) -> None:
         with self.lock:
             self.lines.append(line.rstrip("\r\n"))
-            if len(self.lines) > 5000:
-                del self.lines[:1000]
+            if len(self.lines) > self.max_lines:
+                drop = len(self.lines) - self.max_lines
+                del self.lines[:drop]
+                self.base_index += drop
 
     def snapshot(self, offset: int = 0) -> dict:
+        """offset 是绝对行号；裁剪后旧游标会从头补发，不会静默丢日志。"""
         with self.lock:
-            lines = self.lines[offset:]
-            total = len(self.lines)
+            start = max(offset - self.base_index, 0)
+            lines = self.lines[start:]
+            total = self.base_index + len(self.lines)
         return {
             "id": self.id,
             "label": self.label,
@@ -55,28 +64,50 @@ class JobManager:
         self._active: str | None = None
         self._lock = threading.Lock()
 
-    def _python(self) -> str:
+    def _executable(self) -> str:
         return sys.executable or "python"
 
-    def start_mode(self, mode: str, dry_run: bool = False) -> Job:
-        argv = [self._python(), "-m", "imaotai", "--mode", mode]
+    def mode_argv(self, mode: str, dry_run: bool = False) -> list[str]:
+        """源码运行走 `python -m imaotai`；冻结包走 `exe --mode`。"""
+        if is_frozen():
+            argv = [self._executable(), "--mode", mode]
+        else:
+            argv = [self._executable(), "-m", "imaotai", "--mode", mode]
         if dry_run:
             argv.append("--dry-run")
-        return self.start(f"运行 {mode}{'（试跑）' if dry_run else ''}", argv)
+        return argv
+
+    def start_mode(self, mode: str, dry_run: bool = False) -> Job:
+        return self.start(f"运行 {mode}{'（试跑）' if dry_run else ''}", self.mode_argv(mode, dry_run))
 
     def start_github_sync(self, repo: str, accounts_json: str, variables: dict[str, str]) -> Job:
-        gh = shutil.which("gh") or r"C:\Program Files\GitHub CLI\gh.exe"
-        script = (
-            f'& "{gh}" secret set IMAOTAI_ACCOUNTS --repo "{repo}" --body $env:IMAOTAI_SYNC_BODY; '
-            "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; "
-        )
+        gh = shutil.which("gh")
+        if not gh:
+            raise FileNotFoundError("未找到 GitHub CLI（gh），请先安装并执行 gh auth login")
+        # 账号 JSON 走标准输入，避免出现在进程命令行；参数用列表传递，不经过 shell。
+        commands: list[Sequence[str]] = [
+            [gh, "secret", "set", "IMAOTAI_ACCOUNTS", "--repo", repo],
+        ]
         for key, value in variables.items():
             if value:
-                script += f'& "{gh}" variable set {key} --repo "{repo}" --body "{value}"; '
-        argv = ["pwsh", "-NoProfile", "-Command", script]
-        return self.start("同步账号到 GitHub", argv, env_extra={"IMAOTAI_SYNC_BODY": accounts_json})
+                commands.append([gh, "variable", "set", key, "--repo", repo, "--body", value])
+        return self.start_sequence("同步账号到 GitHub", commands, stdin_first=accounts_json)
 
     def start(self, label: str, argv: list[str], env_extra: dict[str, str] | None = None) -> Job:
+        job = self._register(label, argv)
+        thread = threading.Thread(target=self._run, args=(job, env_extra or {}), daemon=True)
+        thread.start()
+        return job
+
+    def start_sequence(
+        self, label: str, commands: list[Sequence[str]], stdin_first: str | None = None
+    ) -> Job:
+        job = self._register(label, list(commands[0]) if commands else [])
+        thread = threading.Thread(target=self._run_sequence, args=(job, commands, stdin_first), daemon=True)
+        thread.start()
+        return job
+
+    def _register(self, label: str, argv: list[str]) -> Job:
         with self._lock:
             if self._active:
                 active = self._jobs.get(self._active)
@@ -89,17 +120,17 @@ class JobManager:
             if len(self._order) > 30:
                 old = self._order.pop(0)
                 self._jobs.pop(old, None)
-        thread = threading.Thread(target=self._run, args=(job, env_extra or {}), daemon=True)
-        thread.start()
         return job
 
-    def _run(self, job: Job, env_extra: dict[str, str]) -> None:
-        import os
-
+    def _base_env(self) -> dict[str, str]:
         env = os.environ.copy()
-        env.update(env_extra)
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        return env
+
+    def _run(self, job: Job, env_extra: dict[str, str]) -> None:
+        env = self._base_env()
+        env.update(env_extra)
         try:
             process = subprocess.Popen(
                 job.argv,
@@ -126,13 +157,68 @@ class JobManager:
             job.returncode = -1
             job.status = "failed"
         finally:
-            job.ended_at = time.time()
-            with self._lock:
-                if self._active == job.id:
-                    self._active = None
+            self._finish(job)
+
+    def _run_sequence(
+        self, job: Job, commands: list[Sequence[str]], stdin_first: str | None
+    ) -> None:
+        env = self._base_env()
+        try:
+            for index, argv in enumerate(commands):
+                feed_stdin = index == 0 and stdin_first is not None
+                process = subprocess.Popen(
+                    list(argv),
+                    cwd=str(ROOT),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                    env=env,
+                    stdin=subprocess.PIPE if feed_stdin else subprocess.DEVNULL,
+                )
+                if feed_stdin and process.stdin is not None:
+                    try:
+                        process.stdin.write(stdin_first or "")
+                        process.stdin.close()
+                    except (BrokenPipeError, OSError):
+                        pass
+                assert process.stdout is not None
+                for line in process.stdout:
+                    job.append(line)
+                returncode = process.wait()
+                shown = " ".join(argv[:3])
+                job.append(f"[{index + 1}/{len(commands)}] {shown} … 退出码 {returncode}")
+                if returncode != 0:
+                    job.returncode = returncode
+                    job.status = "failed"
+                    return
+            job.returncode = 0
+            job.status = "success"
+        except FileNotFoundError as exc:
+            job.append(f"[启动失败] {exc}")
+            job.returncode = -1
+            job.status = "failed"
+        except Exception as exc:  # noqa: BLE001
+            job.append(f"[执行异常] {type(exc).__name__}: {exc}")
+            job.returncode = -1
+            job.status = "failed"
+        finally:
+            self._finish(job)
+
+    def _finish(self, job: Job) -> None:
+        job.ended_at = time.time()
+        with self._lock:
+            if self._active == job.id:
+                self._active = None
 
     def get(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)
+
+    def status_of(self, job_id: str) -> str | None:
+        job = self._jobs.get(job_id)
+        return job.status if job else None
 
     def active(self) -> dict | None:
         with self._lock:
@@ -149,5 +235,10 @@ class JobManager:
             job = self._jobs.get(job_id)
             if job:
                 snap = job.snapshot(0)
-                result.append({key: snap[key] for key in ("id", "label", "status", "returncode", "started_at", "ended_at")})
+                result.append(
+                    {
+                        key: snap[key]
+                        for key in ("id", "label", "status", "returncode", "started_at", "ended_at")
+                    }
+                )
         return result

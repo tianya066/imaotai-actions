@@ -90,7 +90,8 @@ class MoutaiClient:
             read=2,
             backoff_factor=0.8,
             status_forcelist=(429, 500, 502, 503, 504),
-            allowed_methods=frozenset({"GET", "POST"}),
+            # 申购是写操作：传输层绝不自动重发 POST，避免结果未知时重复提交。
+            allowed_methods=frozenset({"GET"}),
             raise_on_status=False,
         )
         adapter = HTTPAdapter(max_retries=retry, pool_connections=8, pool_maxsize=16)

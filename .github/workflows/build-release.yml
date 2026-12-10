@@ -12,10 +12,11 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -29,7 +30,6 @@ jobs:
           - os: macos-15-intel
             artifact: macos-x64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -37,21 +37,34 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: 安装依赖
+      - name: 测试门槛
         shell: bash
         run: |
           python -m pip install -U pip
+          pip install -r requirements-dev.txt
+          python -m pytest -q
+          python -m ruff check imaotai tests webui packaging
+
+      - name: 安装依赖
+        shell: bash
+        run: |
           pip install -r requirements.txt pyinstaller
 
       - name: 构建懒人包
         shell: bash
         run: python packaging/build.py
 
+      - name: 冒烟测试产物（无账号只读检查应到达业务入口）
+        shell: bash
+        run: python packaging/smoke_test.py
+
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
           name: imaotai-lazy-${{ matrix.artifact }}
-          path: dist/imaotai-lazy-*.zip
+          path: |
+            dist/imaotai-lazy-*.zip
+            dist/imaotai-lazy-*.zip.sha256
           if-no-files-found: error
           retention-days: 30
 
@@ -59,6 +72,8 @@ jobs:
     if: ${{ github.event.inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/') }}
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: 下载全部产物
         uses: actions/download-artifact@v4

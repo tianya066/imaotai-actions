@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import platform
 import shutil
@@ -20,21 +21,27 @@ GUIDE = """i茅台懒人包 · 使用说明
    浏览器会自动打开 http://127.0.0.1:8765
 2. 在「账号」里添加手机号，发送验证码并登录
 3. 在「设置」里填写省份/城市/经纬度，保存
-4. 点「检查」验证 Token，再点「完整执行」试跑
+4. 点「检查」验证 Token，再点「预约试跑」（无任何写操作）确认流程
+5. 在「设置 → 定时任务」打开内置定时并保存，保持控制台运行即可到点自动执行
+   （Windows 可同时勾选「开机自启控制台」）
 
 命令行模式（可选）：
   imaotai-console --mode check
   imaotai-console --mode all
   imaotai-console --mode query
+  imaotai-console --mode all --dry-run   # 试跑：跳过全部写操作与推送
 
-定时运行：
-  Windows 用「任务计划程序」添加 imaotai-console.exe --mode all，时间 08:55
-  Linux/macOS 用 crontab：
-    55 8 * * * /path/to/imaotai-console --mode all
+定时运行（二选一，避免双调度重复提交）：
+  A. 控制台内置定时（推荐）：保持控制台常驻
+  B. 系统计划任务：08:55 执行 --mode all，18:10 执行 --mode query
+     Linux/macOS crontab 示例：
+       55 8 * * * /path/to/imaotai-console --mode all
+  若使用 B，请在「设置 → 定时任务」关闭内置定时。
 
 配置与日志都在本目录：
   config.json   账号配置（自动生成，请勿外发）
   .env          运行参数与推送
+  .cache/scheduler_state.json  定时执行记录
 
 注意：
   * 请直连网络，不要挂境外代理（会被 i茅台 WAF 拦截）
@@ -116,7 +123,11 @@ def build() -> Path:
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as archive:
         for file in package_dir.rglob("*"):
             archive.write(file, file.relative_to(package_dir))
+    digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+    checksum = Path(str(zip_path) + ".sha256")
+    checksum.write_text(f"{digest}  {zip_path.name}\n", encoding="utf-8")
     print(f"BUILT: {zip_path} ({zip_path.stat().st_size / 1024 / 1024:.1f} MB)")
+    print(f"SHA256: {digest}")
     return zip_path
 
 
